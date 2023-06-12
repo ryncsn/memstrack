@@ -73,11 +73,6 @@ struct Module {
 	unsigned int pages;
 };
 
-
-struct PageRecord {
-	struct StackNode *tracenode;
-};
-
 struct AllocEvent {
 	unsigned long kvaddr;
 	long bytes_req;
