@@ -39,11 +39,11 @@ struct Record {
 	long pages_alloc_peak;
 };
 
-struct Tracenode {
+struct StackNode {
 	/* Tree node linking all neibors */
 	struct TreeNode node;
-	struct Tracenode *parent;
-	struct Tracenode *children;
+	struct StackNode *parent;
+	struct StackNode *children;
 
 	union {
 		trace_addr_t addr;
@@ -56,7 +56,7 @@ struct Tracenode {
 };
 
 struct Task {
-	struct Tracenode tracenode;
+	struct StackNode tracenode;
 	struct HashNode node;
 
 	// TODO: Distinguish exited task
@@ -66,7 +66,7 @@ struct Task {
 };
 
 struct Module {
-	struct Tracenode tracenode;
+	struct StackNode tracenode;
 	struct HashNode node;
 
 	char *name;
@@ -75,7 +75,7 @@ struct Module {
 
 
 struct PageRecord {
-	struct Tracenode *tracenode;
+	struct StackNode *tracenode;
 };
 
 struct AllocEvent {
@@ -91,26 +91,26 @@ struct PageEvent {
 
 int mem_tracing_init();
 void update_record(struct PageEvent *pevent);
-void update_tracenode_record(struct Tracenode *tracenode, struct PageEvent *pevent);
-void update_tracenode_record_shallow(struct Tracenode *tracenode, struct PageEvent *pevent);
+void update_tracenode_record(struct StackNode *tracenode, struct PageEvent *pevent);
+void update_tracenode_record_shallow(struct StackNode *tracenode, struct PageEvent *pevent);
 void load_kallsyms();
 void store_symbol_instead(void);
 void need_page_free_always_backtrack(void);
 
-char* get_tracenode_symbol(struct Tracenode *node);
-int get_tracenode_num(struct Tracenode *root);
+char* get_tracenode_symbol(struct StackNode *node);
+int get_tracenode_num(struct StackNode *root);
 
-void populate_tracenode_shallow(struct Tracenode* tracenode);
-void populate_tracenode(struct Tracenode* tracenode);
-void depopulate_tracenode(struct Tracenode* tracenode);
+void populate_tracenode_shallow(struct StackNode* tracenode);
+void populate_tracenode(struct StackNode* tracenode);
+void depopulate_tracenode(struct StackNode* tracenode);
 
 void need_tracenode_extendable(void);
-void extend_tracenode(struct Tracenode* tracenode);
-void unextend_tracenode(struct Tracenode* tracenode);
-bool is_tracenode_extended(struct Tracenode *node);
+void extend_tracenode(struct StackNode* tracenode);
+void unextend_tracenode(struct StackNode* tracenode);
+bool is_tracenode_extended(struct StackNode *node);
 
-struct Tracenode* get_child_tracenode(struct Tracenode *root, void *key);
-struct Tracenode* get_or_new_child_tracenode(struct Tracenode *root, void *key);
+struct StackNode* get_child_tracenode(struct StackNode *root, void *key);
+struct StackNode* get_or_new_child_tracenode(struct StackNode *root, void *key);
 
 struct Task* try_get_task(long pid);
 struct Task* task_exit(long pid);
@@ -120,17 +120,17 @@ struct Task **collect_tasks_sorted(int shallow, int *count);
 void refresh_task_name(struct Task* task);
 
 struct Module **collect_modules_sorted(int shallow);
-struct Tracenode **collect_tracenodes_sorted(struct Tracenode *root, int *counter, int shallow);
+struct StackNode **collect_tracenodes_sorted(struct StackNode *root, int *counter, int shallow);
 struct Module *get_or_new_module(char *name);
 
-void print_tracenode(struct Tracenode* tracenode, int indent, int top_nr, int throttle);
-void print_tracenode_json(struct Tracenode* tracenode, void *json_marker);
+void print_tracenode(struct StackNode* tracenode, int indent, int top_nr, int throttle);
+void print_tracenode_json(struct StackNode* tracenode, void *json_marker);
 
 void print_task(struct Task* task, int top_nr, int throttle);
 void print_task_json(struct Task* task);
 
-int for_each_tracenode_ret(struct Tracenode* root, int (*op)(struct Tracenode *node, void *blob), void *blob);
-void for_each_tracenode(struct Tracenode* root, void (*op)(struct Tracenode *node, void *blob), void *blob);
+int for_each_tracenode_ret(struct StackNode* root, int (*op)(struct StackNode *node, void *blob), void *blob);
+void for_each_tracenode(struct StackNode* root, void (*op)(struct StackNode *node, void *blob), void *blob);
 
 #define _MEMORY_TRACER_TRACING_LIB 1
 

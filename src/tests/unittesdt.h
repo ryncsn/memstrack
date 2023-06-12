@@ -40,8 +40,8 @@ void dump_task(struct Task *task) {
 			to_tracenode(task)->record->pages_alloc_peak);
 }
 
-void dump_tracenode(struct Tracenode *node) {
-	printf("Tracenode %lx: page_alloc: %ld, peak_alloc_peak: %ld\n",
+void dump_tracenode(struct StackNode *node) {
+	printf("StackNode %lx: page_alloc: %ld, peak_alloc_peak: %ld\n",
 			(unsigned long)node->addr,
 			node->record->pages_alloc,
 			node->record->pages_alloc_peak);

@@ -106,7 +106,7 @@ static void __ignore_stacktrace() {
 
 }
 
-static struct Tracenode* __process_stacktrace() {
+static struct StackNode* __process_stacktrace() {
 	lookahead = !!ftrace_read_next_valid_line(ftrace_line, MAX_LINE, ftrace_file);
 	if (!lookahead) {
 		// EOF
@@ -117,7 +117,7 @@ static struct Tracenode* __process_stacktrace() {
 		return NULL;
 	}
 
-	struct Tracenode *tp = NULL;
+	struct StackNode *tp = NULL;
 	char callsite[MAX_SYMBOL], *callsite_arg = NULL;
 	int callsite_len = 0;
 	char *key;
@@ -209,7 +209,7 @@ int ftrace_handle_mm_page_alloc() {
 // }
 
 static void do_ftrace_process() {
-	struct Tracenode *tn;
+	struct StackNode *tn;
 
 	char *pre_last = strstr(ftrace_line, ": ");
 	if (pre_last == NULL) {

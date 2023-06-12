@@ -3,7 +3,7 @@
 int simple_allocation(void) {
 	int task_num;
 	struct Task* task;
-	struct Tracenode* tracenode;
+	struct StackNode* tracenode;
 	struct PageEvent event = {
 		1024,
 		1024

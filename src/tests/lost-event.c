@@ -3,7 +3,7 @@
 int test(void) {
 	int task_num;
 	struct Task* task;
-	struct Tracenode* tracenode;
+	struct StackNode* tracenode;
 	struct PageEvent event;
 	struct Task** tasks;
 

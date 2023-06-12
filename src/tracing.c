@@ -64,7 +64,7 @@ void need_tracenode_extendable(void) {
 	tracenode_extendable = 1;
 }
 
-bool is_tracenode_extended(struct Tracenode *node) {
+bool is_tracenode_extended(struct StackNode *node) {
 	if (!tracenode_extendable)
 		return false;
 
@@ -153,7 +153,7 @@ static char* kaddr_to_sym(trace_addr_t addr) {
 	return buffer;
 };
 
-char* get_tracenode_module(struct Tracenode *node) {
+char* get_tracenode_module(struct StackNode *node) {
 	if (!node->key)
 		return NULL;
 
@@ -164,7 +164,7 @@ char* get_tracenode_module(struct Tracenode *node) {
 		return kaddr_to_module(node->addr);
 }
 
-char* get_tracenode_symbol(struct Tracenode *node) {
+char* get_tracenode_symbol(struct StackNode *node) {
 	if (!node->key)
 		return "(null)";
 
@@ -266,8 +266,8 @@ int mem_tracing_init() {
 	return 0;
 }
 
-static int compTracenode(const struct TreeNode *root, const void *key) {
-	struct Tracenode *root_data = container_of(root, struct Tracenode, node);
+static int compStackNode(const struct TreeNode *root, const void *key) {
+	struct StackNode *root_data = container_of(root, struct StackNode, node);
 	if (key_type == KEY_SYMBOL) {
 		return strcmp(root_data->symbol, key);
 	} else {
@@ -275,20 +275,20 @@ static int compTracenode(const struct TreeNode *root, const void *key) {
 	}
 }
 
-static void free_tracenode_record(struct Tracenode *tracenode) {
+static void free_tracenode_record(struct StackNode *tracenode) {
 	free(tracenode->record);
 	tracenode->record = NULL;
 }
 
-static void free_tracenode(struct Tracenode *tracenode) {
-	struct Tracenode *parent = tracenode->parent;
+static void free_tracenode(struct StackNode *tracenode) {
+	struct StackNode *parent = tracenode->parent;
 	struct TreeNode *tree_root = &parent->children->node;
 
-	get_remove_tree_node(&tree_root, tracenode->key, compTracenode);
+	get_remove_tree_node(&tree_root, tracenode->key, compStackNode);
 
 	// TODO: This tree looks ugly
 	if (tree_root) {
-		parent->children = container_of(tree_root, struct Tracenode, node);
+		parent->children = container_of(tree_root, struct StackNode, node);
 	} else {
 		parent->children = NULL;
 	}
@@ -304,7 +304,7 @@ static int is_droppable_record(struct Record *record) {
 	return 0;
 }
 
-static int tracenode_gc(struct Tracenode *tracenode) {
+static int tracenode_gc(struct StackNode *tracenode) {
 	/* Ensure record is either dropped or droppable */
 	int ret = 0;
 	if (tracenode->record) {
@@ -333,8 +333,8 @@ static int tracenode_gc(struct Tracenode *tracenode) {
 /*
  * Free/update the parents of a tracenode according to need
  */
-static void do_record_page_free(struct Tracenode *tracenode, int nr_pages) {
-	struct Tracenode *parent;
+static void do_record_page_free(struct StackNode *tracenode, int nr_pages) {
+	struct StackNode *parent;
 
 	page_free_counter += nr_pages;
 
@@ -362,7 +362,7 @@ static void do_record_page_free(struct Tracenode *tracenode, int nr_pages) {
  * Should only be called against top of the stack
  */
 static void record_page_free(unsigned long pfn_start, unsigned long nr_pages) {
-	struct Tracenode *tracenode, *last = NULL;
+	struct StackNode *tracenode, *last = NULL;
 	unsigned long pfn_off;
 
 	pfn_off = pfn_start;
@@ -388,10 +388,10 @@ static void record_page_free(unsigned long pfn_start, unsigned long nr_pages) {
  * Record that a memory region is being allocated by a tracenode
  * Should only be called against top of the stack
  */
-static void record_page_alloc(struct Tracenode *root, unsigned long pfn_start, unsigned long nr_pages) {
+static void record_page_alloc(struct StackNode *root, unsigned long pfn_start, unsigned long nr_pages) {
 	unsigned long pfn_off;
 	struct Record *record = root->record;
-	struct Tracenode *last_missed_tracenode = NULL;
+	struct StackNode *last_missed_tracenode = NULL;
 
 	page_alloc_counter += nr_pages;
 	record->pages_alloc += nr_pages;
@@ -415,7 +415,7 @@ static void record_page_alloc(struct Tracenode *root, unsigned long pfn_start, u
 		do_record_page_free(last_missed_tracenode, pfn_off - pfn_start);
 }
 
-static void do_update_record(struct Tracenode *tracenode, struct PageEvent *pevent) {
+static void do_update_record(struct StackNode *tracenode, struct PageEvent *pevent) {
 	if (pevent->pages_alloc > 0) {
 		if (pevent->pfn + pevent->pages_alloc >= max_pfn) {
 			log_error ("BUG: Alloc pfn %lu out of max_pfn %lu\n", pevent->pfn + pevent->pages_alloc, max_pfn);
@@ -444,7 +444,7 @@ void update_record(struct PageEvent *pevent) {
 	do_update_record(NULL, pevent);
 }
 
-static void alloc_tracenode_record(struct Tracenode *tracenode) {
+static void alloc_tracenode_record(struct StackNode *tracenode) {
 	tracenode->record = calloc(1, sizeof(struct Record));
 	if (!tracenode->record) {
 		log_error("Failed to alloc memory for tracenode record.\n");
@@ -452,13 +452,13 @@ static void alloc_tracenode_record(struct Tracenode *tracenode) {
 	}
 }
 
-void update_tracenode_record(struct Tracenode *tracenode, struct PageEvent *pevent) {
+void update_tracenode_record(struct StackNode *tracenode, struct PageEvent *pevent) {
 	if (!tracenode->record)
 		alloc_tracenode_record(tracenode);
 	do_update_record(tracenode, pevent);
 }
 
-void update_tracenode_record_shallow(struct Tracenode *tracenode, struct PageEvent *pevent) {
+void update_tracenode_record_shallow(struct StackNode *tracenode, struct PageEvent *pevent) {
 	struct Record *record = tracenode->record;
 	if (record) {
 		record->pages_alloc += pevent->pages_alloc;
@@ -468,40 +468,40 @@ void update_tracenode_record_shallow(struct Tracenode *tracenode, struct PageEve
 	}
 }
 
-struct Tracenode* get_child_tracenode(struct Tracenode *tnode, void *key) {
+struct StackNode* get_child_tracenode(struct StackNode *tnode, void *key) {
 	if (tnode->children == NULL) {
 		return NULL;
 	}
 
 	struct TreeNode *tree_node = &tnode->children->node, *ret_node = NULL;
 
-	ret_node = get_tree_node(&tree_node, key, compTracenode);
-	tnode->children = container_of(tree_node, struct Tracenode, node);
+	ret_node = get_tree_node(&tree_node, key, compStackNode);
+	tnode->children = container_of(tree_node, struct StackNode, node);
 	if (ret_node) {
-		return container_of(ret_node, struct Tracenode, node);
+		return container_of(ret_node, struct StackNode, node);
 	} else {
 		return NULL;
 	}
 }
 
-static void insert_child_tracenode(struct Tracenode *tnode, struct Tracenode *src){
+static void insert_child_tracenode(struct StackNode *tnode, struct StackNode *src){
 	if (tnode->children == NULL) {
 		tnode->children = src;
 		return;
 	}
 
 	struct TreeNode *tree_node = &tnode->children->node;
-	insert_tree_node(&tree_node, &src->node, src->key, compTracenode);
-	tnode->children = container_of(tree_node, struct Tracenode, node);
+	insert_tree_node(&tree_node, &src->node, src->key, compStackNode);
+	tnode->children = container_of(tree_node, struct StackNode, node);
 	return;
 }
 
-struct Tracenode* get_or_new_child_tracenode(struct Tracenode *root, void *key){
-	struct Tracenode *tracenode;
+struct StackNode* get_or_new_child_tracenode(struct StackNode *root, void *key){
+	struct StackNode *tracenode;
 	tracenode = get_child_tracenode(root, key);
 
 	if (tracenode == NULL) {
-		tracenode = (struct Tracenode*)calloc(1, sizeof(struct Tracenode));
+		tracenode = (struct StackNode*)calloc(1, sizeof(struct StackNode));
 		if (!tracenode) {
 			log_error("Failed to alloc memory.\n");
 			m_exit(1);
@@ -704,8 +704,8 @@ void load_kallsyms() {
 }
 
 int for_each_tracenode_ret(
-		struct Tracenode* root,
-		int (*op)(struct Tracenode *node, void *blob),
+		struct StackNode* root,
+		int (*op)(struct StackNode *node, void *blob),
 		void *blob)
 {
 	int ret;
@@ -714,31 +714,31 @@ int for_each_tracenode_ret(
 		return ret;
 
 	if (have_left_child(root, node)) {
-		ret = for_each_tracenode_ret(left_child(root, struct Tracenode, node),
+		ret = for_each_tracenode_ret(left_child(root, struct StackNode, node),
 				op, blob);
 	}
 	if (ret)
 		return ret;
 
 	if (have_right_child(root, node)) {
-		ret = for_each_tracenode_ret(right_child(root, struct Tracenode, node),
+		ret = for_each_tracenode_ret(right_child(root, struct StackNode, node),
 				op, blob);
 	}
 	return ret;
 }
 
 void for_each_tracenode(
-		struct Tracenode* root,
-		void (*op)(struct Tracenode *node, void *blob),
+		struct StackNode* root,
+		void (*op)(struct StackNode *node, void *blob),
 		void *blob)
 {
 	op(root, blob);
 
 	if (have_left_child(root, node)) {
-		for_each_tracenode(left_child(root, struct Tracenode, node), op, blob);
+		for_each_tracenode(left_child(root, struct StackNode, node), op, blob);
 	}
 	if (have_right_child(root, node)) {
-		for_each_tracenode(right_child(root, struct Tracenode, node), op, blob);
+		for_each_tracenode(right_child(root, struct StackNode, node), op, blob);
 	}
 }
 
@@ -747,7 +747,7 @@ void for_each_tracenode(
  * of stack for better performacne, need to collect the info before generate
  * report or read info out of a node
  */
-static void do_populate_tracenode_iter(struct Tracenode* tracenode, void *blob) {
+static void do_populate_tracenode_iter(struct StackNode* tracenode, void *blob) {
 	struct Record *parent_record = (struct Record*)blob;
 
 	if (tracenode->record == NULL) {
@@ -760,7 +760,7 @@ static void do_populate_tracenode_iter(struct Tracenode* tracenode, void *blob) 
 	parent_record->pages_alloc_peak += tracenode->record->pages_alloc_peak;
 }
 
-static void do_populate_tracenode_shallow_iter(struct Tracenode* tracenode, void *blob) {
+static void do_populate_tracenode_shallow_iter(struct StackNode* tracenode, void *blob) {
 	struct Record *root_record = (struct Record*)blob;
 
 	if (tracenode->record) {
@@ -769,11 +769,11 @@ static void do_populate_tracenode_shallow_iter(struct Tracenode* tracenode, void
 	} else if (tracenode->children) {
 		for_each_tracenode(tracenode->children, do_populate_tracenode_shallow_iter, blob);
 	} else {
-		log_error("BUG: Empty Tracenode\n");
+		log_error("BUG: Empty StackNode\n");
 	}
 }
 
-void populate_tracenode(struct Tracenode* tracenode) {
+void populate_tracenode(struct StackNode* tracenode) {
 	if (tracenode->record == NULL) {
 		alloc_tracenode_record(tracenode);
 	} else {
@@ -784,7 +784,7 @@ void populate_tracenode(struct Tracenode* tracenode) {
 		for_each_tracenode(tracenode->children, do_populate_tracenode_iter, tracenode->record);
 }
 
-void populate_tracenode_shallow(struct Tracenode* tracenode) {
+void populate_tracenode_shallow(struct StackNode* tracenode) {
 	if (tracenode->record == NULL) {
 		alloc_tracenode_record(tracenode);
 	} else {
@@ -795,38 +795,38 @@ void populate_tracenode_shallow(struct Tracenode* tracenode) {
 		for_each_tracenode(tracenode->children, do_populate_tracenode_shallow_iter, tracenode->record);
 }
 
-static void __populate_tracenode_shallow_iter(struct Tracenode *node, void *_) {
+static void __populate_tracenode_shallow_iter(struct StackNode *node, void *_) {
 	populate_tracenode_shallow(node);
 }
 
-void extend_tracenode(struct Tracenode* tracenode) {
+void extend_tracenode(struct StackNode* tracenode) {
 	if (tracenode->children)
 		for_each_tracenode(tracenode->children,
 				   __populate_tracenode_shallow_iter,
 				   tracenode->record);
 }
 
-static void do_depopulate_tracenode_shallow_iter(struct Tracenode* tracenode, void *_) {
+static void do_depopulate_tracenode_shallow_iter(struct StackNode* tracenode, void *_) {
 	if (tracenode->record && tracenode->children) {
 		free_tracenode_record(tracenode);
 	}
 }
 
-static void do_depopulate_tracenode_iter(struct Tracenode* tracenode, void *_) {
-	if (tracenode->record && tracenode->children) {
-		free_tracenode_record(tracenode);
-		for_each_tracenode(tracenode->children, do_depopulate_tracenode_iter, NULL);
-	}
-}
-
-void depopulate_tracenode(struct Tracenode* tracenode) {
+static void do_depopulate_tracenode_iter(struct StackNode* tracenode, void *_) {
 	if (tracenode->record && tracenode->children) {
 		free_tracenode_record(tracenode);
 		for_each_tracenode(tracenode->children, do_depopulate_tracenode_iter, NULL);
 	}
 }
 
-void depopulate_tracenode_shallow(struct Tracenode* tracenode) {
+void depopulate_tracenode(struct StackNode* tracenode) {
+	if (tracenode->record && tracenode->children) {
+		free_tracenode_record(tracenode);
+		for_each_tracenode(tracenode->children, do_depopulate_tracenode_iter, NULL);
+	}
+}
+
+void depopulate_tracenode_shallow(struct StackNode* tracenode) {
 	if (tracenode->record && tracenode->children) {
 		free_tracenode_record(tracenode);
 		for_each_tracenode(tracenode->children,
@@ -835,7 +835,7 @@ void depopulate_tracenode_shallow(struct Tracenode* tracenode) {
 	}
 }
 
-void unextend_tracenode(struct Tracenode* tracenode) {
+void unextend_tracenode(struct StackNode* tracenode) {
 	if (tracenode->children)
 		for_each_tracenode(tracenode->children,
 				   do_depopulate_tracenode_shallow_iter,
@@ -845,8 +845,8 @@ void unextend_tracenode(struct Tracenode* tracenode) {
 static int comp_tracenode_mem(const void *x, const void *y) {
 	long long x_mem, y_mem;
 
-	struct Tracenode *x_n = container_of(*(struct TreeNode**)x, struct Tracenode, node);
-	struct Tracenode *y_n = container_of(*(struct TreeNode**)y, struct Tracenode, node);
+	struct StackNode *x_n = container_of(*(struct TreeNode**)x, struct StackNode, node);
+	struct StackNode *y_n = container_of(*(struct TreeNode**)y, struct StackNode, node);
 
 	x_mem = x_n->record->pages_alloc * page_size;
 	y_mem = y_n->record->pages_alloc * page_size;
@@ -858,28 +858,28 @@ static int comp_tracenode_mem(const void *x, const void *y) {
 	}
 }
 
-static void tracenode_iter_count(struct Tracenode* _, void *blob) {
+static void tracenode_iter_count(struct StackNode* _, void *blob) {
 	int *count = (int*)blob;
 	*count += 1;
 }
 
-int get_tracenode_num(struct Tracenode *root) {
+int get_tracenode_num(struct StackNode *root) {
 	int count = 0;
 	for_each_tracenode(root, tracenode_iter_count, &count);
 	return count;
 }
 
-static void tracenode_iter_collect(struct Tracenode* node, void *blob) {
-	struct Tracenode ***tail = (struct Tracenode***) blob;
+static void tracenode_iter_collect(struct StackNode* node, void *blob) {
+	struct StackNode ***tail = (struct StackNode***) blob;
 	**tail = node;
 	(*tail)++;
 }
 
-struct Tracenode **collect_tracenodes_sorted(struct Tracenode *root, int *count, int shallow) {
-	struct Tracenode **nodes, **tail;
+struct StackNode **collect_tracenodes_sorted(struct StackNode *root, int *count, int shallow) {
+	struct StackNode **nodes, **tail;
 
 	*count = get_tracenode_num(root);
-	tail = nodes = malloc(*count * sizeof(struct Tracenode*));
+	tail = nodes = malloc(*count * sizeof(struct StackNode*));
 	if (!nodes) {
 		log_error("Failed to alloc memory.\n");
 		m_exit(1);
@@ -940,10 +940,10 @@ struct Task **collect_tasks_sorted(int shallow, int *count) {
 	return tasks;
 }
 
-void print_tracenode_json(struct Tracenode* tracenode, void *blob) {
+void print_tracenode_json(struct StackNode* tracenode, void *blob) {
 	struct json_marker *current = (struct json_marker*)blob;
 	struct json_marker next = {current->indent + 2, 0};
-	struct Tracenode **nodes;
+	struct StackNode **nodes;
 	char padding[512] = {0};
 	int counter;
 
@@ -976,7 +976,7 @@ void print_tracenode_json(struct Tracenode* tracenode, void *blob) {
 
 void print_task_json(struct Task* task) {
 	struct json_marker marker = {2, 0};
-	struct Tracenode **nodes;
+	struct StackNode **nodes;
 	int counter;
 
 	log_info(" {\n");
@@ -996,7 +996,7 @@ void print_task_json(struct Task* task) {
 	log_info(" }");
 }
 
-void print_tracenode(struct Tracenode* tracenode, int current_indent, int top_nr, int throttle) {
+void print_tracenode(struct StackNode* tracenode, int current_indent, int top_nr, int throttle) {
 	int next_indent = current_indent + 2, counter, padding = current_indent;
 	long page_limit;
 
@@ -1015,7 +1015,7 @@ void print_tracenode(struct Tracenode* tracenode, int current_indent, int top_nr
 		page_limit = page_limit * throttle / 100;
 
 	if (tracenode->children) {
-		struct Tracenode **nodes;
+		struct StackNode **nodes;
 		nodes = collect_tracenodes_sorted(tracenode->children, &counter, 1);
 		if (top_nr > 0)
 			counter = top_nr > counter ? counter : top_nr;
@@ -1029,8 +1029,8 @@ void print_tracenode(struct Tracenode* tracenode, int current_indent, int top_nr
 
 void print_task(struct Task* task, int top_nr, int throttle) {
 	int counter;
-	struct Tracenode *tn = &task->tracenode;
-	struct Tracenode **nodes;
+	struct StackNode *tn = &task->tracenode;
+	struct StackNode **nodes;
 
 	log_info("%s Pages: %ld (peak: %ld)\n",
 			task->task_name,
@@ -1091,8 +1091,8 @@ struct Module *get_or_new_module(char *name)
 	return module;
 }
 
-static struct Tracenode *merge_into_module(struct Tracenode *node, struct Module *module) {
-	struct Tracenode *pnode;
+static struct StackNode *merge_into_module(struct StackNode *node, struct Module *module) {
+	struct StackNode *pnode;
 
 	if (node->parent) {
 		pnode = merge_into_module(node->parent, module);
@@ -1104,7 +1104,7 @@ static struct Tracenode *merge_into_module(struct Tracenode *node, struct Module
 }
 
 /* Return number of modules touched */
-static void do_gather_tracenodes_by_module(struct Tracenode *node, void *blob)
+static void do_gather_tracenodes_by_module(struct StackNode *node, void *blob)
 {
 	char *module_name = get_tracenode_module(node);
 	struct Module *module = (struct Module *)blob;
@@ -1116,7 +1116,7 @@ static void do_gather_tracenodes_by_module(struct Tracenode *node, void *blob)
 	if (node->children) {
 		for_each_tracenode(node->children, do_gather_tracenodes_by_module, module);
 	} else if (module) {
-		struct Tracenode *leaf = merge_into_module(node, module);
+		struct StackNode *leaf = merge_into_module(node, module);
 		if (node->record) {
 			if (!leaf->record)
 				alloc_tracenode_record(leaf);

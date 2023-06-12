@@ -107,12 +107,12 @@ DefineEvent(
 
 static unsigned char *trampo_page;
 
-static struct Tracenode* __process_stacktrace_mod(
+static struct StackNode* __process_stacktrace_mod(
 		struct perf_sample_callchain *callchain,
 		struct Task *task, struct PageEvent *event, char *mod)
 {
 	struct Module *module = get_or_new_module(mod);
-	struct Tracenode *tp = to_tracenode(module);
+	struct StackNode *tp = to_tracenode(module);
 
 	for (int i = 1; i < (int)callchain->nr; i++) {
 		trace_addr_t addr = (trace_addr_t) *((&callchain->ips) + ((int)callchain->nr - i));
@@ -124,7 +124,7 @@ static struct Tracenode* __process_stacktrace_mod(
 	return tp;
 }
 
-static struct Tracenode* __process_stacktrace(
+static struct StackNode* __process_stacktrace(
 		struct perf_sample_callchain *callchain,
 		struct Task *task, struct PageEvent *event)
 {
@@ -132,7 +132,7 @@ static struct Tracenode* __process_stacktrace(
 		return __process_stacktrace_mod(callchain, task, event, task->module_loading);
 	}
 
-	struct Tracenode *tp = to_tracenode(task);
+	struct StackNode *tp = to_tracenode(task);
 
 	for (int i = 1; i < (int)callchain->nr; i++) {
 		trace_addr_t addr = (trace_addr_t) *((&callchain->ips) + ((int)callchain->nr - i));

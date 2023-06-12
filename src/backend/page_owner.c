@@ -54,10 +54,10 @@ static int is_memcg_info(char *str)
 	return false;
 }
 
-static struct Tracenode* __process_stacktrace(
-		struct Tracenode *tn, struct PageEvent *pe, char *line, FILE *file)
+static struct StackNode* __process_stacktrace(
+		struct StackNode *tn, struct PageEvent *pe, char *line, FILE *file)
 {
-	struct Tracenode *tp = NULL;
+	struct StackNode *tp = NULL;
 	char *callsite;
 	int callsite_len;
 	unsigned long len;

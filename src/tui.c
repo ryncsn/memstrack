@@ -41,7 +41,7 @@
 #define LAST_CHILD_PREFIX_EXT '-'
 
 /* To manage tracenodes, sorted and indexed */
-struct TracenodeView {
+struct StackNodeView {
 	union {
 		bool expended;
 		int height;
@@ -50,12 +50,12 @@ struct TracenodeView {
 	int rev_index;
 	char *title;
 	struct Record rec;
-	struct Tracenode *tracenode;
-	struct TracenodeView *parent;
+	struct StackNode *tracenode;
+	struct StackNodeView *parent;
 };
 
-static struct Tracenode **top_tracenodes;
-static struct TracenodeView *tracenode_views;
+static struct StackNode **top_tracenodes;
+static struct StackNodeView *tracenode_views;
 static int top_tracenode_num;
 static int tracenode_view_num;
 
@@ -83,7 +83,7 @@ static enum {
 	UI_TYPE_MAX
 } ui_type;
 
-static int is_tracenode_self(struct Tracenode* node, void *blob) {
+static int is_tracenode_self(struct StackNode* node, void *blob) {
 	if (node == blob) {
 		return 1;
 	}
@@ -93,7 +93,7 @@ static int is_tracenode_self(struct Tracenode* node, void *blob) {
 
 /* By the time the TUI try to access a tracenode,
  * it might have been released, check before access it */
-static bool is_tracenode_view_stall(struct TracenodeView* node) {
+static bool is_tracenode_view_stall(struct StackNodeView* node) {
 	if (node->parent) {
 		if (is_tracenode_view_stall(node->parent)) {
 			return true;
@@ -122,14 +122,14 @@ static void update_top_tracenodes(void) {
 	}
 
 	if (ui_type == UI_TYPE_TASK) {
-		top_tracenodes = (struct Tracenode**) collect_tasks_sorted(1, &top_tracenode_num);
+		top_tracenodes = (struct StackNode**) collect_tasks_sorted(1, &top_tracenode_num);
 	} else {
-		top_tracenodes = (struct Tracenode**) collect_modules_sorted(1);
+		top_tracenodes = (struct StackNode**) collect_modules_sorted(1);
 		top_tracenode_num = module_map.size;
 	}
 };
 
-static void calc_tracenode_view_num_iter(struct Tracenode *node, void *_) {
+static void calc_tracenode_view_num_iter(struct StackNode *node, void *_) {
 	tracenode_view_num += 1;
 
 	if (is_tracenode_extended(node)) {
@@ -145,13 +145,13 @@ static void recalc_tracenode_view_num(void) {
 }
 
 struct sync_marker {
-	struct TracenodeView *parent;
+	struct StackNodeView *parent;
 	int cur_row;
 	int rev_index;
 };
 
-static int tracenode_view_sync(struct Tracenode *node, struct sync_marker *marker) {
-	struct TracenodeView *view;
+static int tracenode_view_sync(struct StackNode *node, struct sync_marker *marker) {
+	struct StackNodeView *view;
 
 	view = &tracenode_views[marker->cur_row];
 	marker->cur_row++;
@@ -180,7 +180,7 @@ static int tracenode_view_sync(struct Tracenode *node, struct sync_marker *marke
 	}
 
 	if (is_tracenode_extended(node)) {
-		struct Tracenode** nodes;
+		struct StackNode** nodes;
 		int count;
 
 		nodes = collect_tracenodes_sorted(node->children, &count, 1);
@@ -206,7 +206,7 @@ static void sync_tracenode_views(void) {
 
 	recalc_tracenode_view_num();
 
-	tracenode_views = realloc(tracenode_views, sizeof(struct TracenodeView) * tracenode_view_num);
+	tracenode_views = realloc(tracenode_views, sizeof(struct StackNodeView) * tracenode_view_num);
 	if (!tracenode_views && tracenode_view_num) {
 		log_error("Out of memory\n");
 		m_exit(1);
@@ -219,7 +219,7 @@ static void sync_tracenode_views(void) {
 	}
 }
 
-static int toggle_tracenode_view(struct TracenodeView *view) {
+static int toggle_tracenode_view(struct StackNodeView *view) {
 	int ret = 0;
 
 	if (is_tracenode_view_stall(view)) {
@@ -274,7 +274,7 @@ void tui_apply_fds(struct pollfd *fds) {
 	ui_fds = fds;
 }
 
-static bool is_last_child(struct TracenodeView *view) {
+static bool is_last_child(struct StackNodeView *view) {
 	return view->rev_index == 1;
 }
 
@@ -306,11 +306,11 @@ static int line_buf_puts(char *s) {
 }
 
 static void print_tracenode_view(
-		struct TracenodeView *view,
+		struct StackNodeView *view,
 		int row)
 {
 	int title_offset;
-	struct TracenodeView *parent;
+	struct StackNodeView *parent;
 	parent = view->parent;
 
 	title_offset = strlen(view->title);
