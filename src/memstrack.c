@@ -150,7 +150,11 @@ static void init(void) {
 		m_pollfd_num = ui_fd_num + ftrace_count_fds();
 	} else if (m_backend == BACKEND_PAGEOWNER) {
 		m_pollfd_num = ui_fd_num;
-		page_owner_handling_init();
+		ret = page_owner_handling_init();
+		if (ret) {
+			log_error("Failed processing page owner data\n");
+			exit(1);
+		}
 	} else {
 		log_error("BUG: No backend found\n");
 		exit(1);
