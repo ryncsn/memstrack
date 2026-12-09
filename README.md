@@ -90,15 +90,31 @@ Done! (Thanks to barmadrid for packaging on Arch Linux)
 
 ### Install from source
 Or, you can also install from source, just clone the repo and build it.
+
+#### Ubuntu/Debian
+Install the build tools and ncurses development files:
 ```sh
-# First Make sure you have gcc git make ncurses-devel installed
+sudo apt update
+sudo apt install build-essential libncurses-dev git
+```
+
+#### Fedora/CentOS
+```sh
+sudo dnf install gcc make git ncurses-devel
+```
+
+These packages are sufficient to build memstrack. To run `make test`, the system
+also needs `sudo` and `timeout` (provided by `coreutils`); install them if they
+are missing.
+
+```sh
 # Then clone it
 git clone https://github.com/ryncsn/memstrack.git
 
 # Build it
 cd memstrack
 make
-make install
+sudo make install
 ```
 
 ## Basic usage:

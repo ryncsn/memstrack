@@ -238,8 +238,7 @@ static void do_ftrace_process() {
 		} else {
 			tn = __process_stacktrace();
 
-			// New leaf
-			if (tn && !tn->record)
+			if (tn)
 				update_tracenode_record(tn, &pevent);
 
 			task = NULL;
