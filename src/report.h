@@ -28,6 +28,7 @@ struct reporter_fmt {
 	enum reporter_sort_by sort_by;
 	int throttle;
 	int top;
+	struct Module **modules;
 };
 
 struct reporter_table_t {

@@ -30,8 +30,7 @@
 int report_default_throttle;
 
 static void report_module_summary(struct reporter_fmt* fmt) {
-	struct Module **modules;
-	modules = collect_modules_sorted(0);
+	struct Module **modules = fmt->modules;
 
 	for (int i = 0; i < module_map.size; ++i) {
 		log_info(
@@ -43,20 +42,15 @@ static void report_module_summary(struct reporter_fmt* fmt) {
 				modules[i]->tracenode.record->pages_alloc_peak
 			);
 	}
-
-	free(modules);
 }
 
 static void report_module_top(struct reporter_fmt* fmt) {
-	struct Module **modules;
-	modules = collect_modules_sorted(0);
+	struct Module **modules = fmt->modules;
 
 	for (int i = 0; i < module_map.size; ++i) {
 		log_info("Top stack usage of module %s:\n", modules[i]->name);
 		print_tracenode(&modules[i]->tracenode, 2, 2, 0);
 	}
-
-	free(modules);
 }
 
 static long overall_page_limit(int throttle) {
@@ -204,6 +198,7 @@ void do_report(const char *fmt_str) {
 	char *report_fmt, *report_tok, *tmp;
 	struct reporter_fmt parsed_fmt;
 	struct reporter_table_t *parsed_reporter;
+	struct Module **modules = NULL;
 
 	report_fmt = strdup(fmt_str);
 	report_tok = strtok_r(report_fmt, ",", &tmp);
@@ -211,6 +206,12 @@ void do_report(const char *fmt_str) {
 	load_kallsyms();
 	while (report_tok) {
 		parse_report_fmt_tok(report_tok, &parsed_reporter, &parsed_fmt);
+		if (parsed_reporter->report == report_module_summary ||
+		    parsed_reporter->report == report_module_top) {
+			if (!modules)
+				modules = collect_modules_sorted(0);
+			parsed_fmt.modules = modules;
+		}
 
 		log_info("\n======== Report format %s: ========\n", parsed_reporter->name);
 		parsed_reporter->report(&parsed_fmt);
@@ -218,6 +219,7 @@ void do_report(const char *fmt_str) {
 
 		report_tok = strtok_r(NULL, ",", &tmp);
 	}
+	free(modules);
 	free(report_fmt);
 }
 

@@ -111,19 +111,12 @@ static struct Symbol* kaddr_to_symbol(trace_addr_t addr) {
 }
 
 static char* kaddr_to_module(trace_addr_t addr) {
-	static char *buffer;
-
 	struct Symbol *sym = kaddr_to_symbol(addr);
 
-	if (buffer) {
-		free(buffer);
-		buffer = NULL;
-	}
-
 	if (sym && sym->module_name)
-		buffer = strdup(sym->module_name);
+		return strdup(sym->module_name);
 
-	return buffer;
+	return NULL;
 };
 
 static char* kaddr_to_sym(trace_addr_t addr) {
@@ -153,15 +146,28 @@ static char* kaddr_to_sym(trace_addr_t addr) {
 	return buffer;
 };
 
-char* get_tracenode_module(struct Tracenode *node) {
+static char* get_tracenode_module(struct Tracenode *node) {
+	const char *module, *name_end;
+
 	if (!node->key)
 		return NULL;
 
-	if (key_type == KEY_SYMBOL)
-		// TODO
-		return NULL;
-	else
+	if (key_type == KEY_ADDR)
 		return kaddr_to_module(node->addr);
+
+	/* Kernel-formatted stack frames include the module in brackets. */
+	module = strstr(node->symbol, " [");
+	if (!module)
+		return NULL;
+	module += 2;
+	if (!strchr(module, ']'))
+		return NULL;
+
+	/* Some kernel formats put the build ID after the module name. */
+	name_end = module + strcspn(module, " \t]");
+	if (name_end == module)
+		return NULL;
+	return strndup(module, name_end - module);
 }
 
 char* get_tracenode_symbol(struct Tracenode *node) {
@@ -1103,19 +1109,15 @@ static struct Tracenode *merge_into_module(struct Tracenode *node, struct Module
 	return get_or_new_child_tracenode(pnode, node->key);
 }
 
-/* Return number of modules touched */
-static void do_gather_tracenodes_by_module(struct Tracenode *node, void *blob)
+static void do_gather_tracenodes_by_module(struct Tracenode *node, void *inherited_module)
 {
 	char *module_name = get_tracenode_module(node);
-	struct Module *module = (struct Module *)blob;
-
-	if (module_name) {
-		module = get_or_new_module(module_name);
-	}
+	char *owner = module_name ? module_name : inherited_module;
 
 	if (node->children) {
-		for_each_tracenode(node->children, do_gather_tracenodes_by_module, module);
-	} else if (module) {
+		for_each_tracenode(node->children, do_gather_tracenodes_by_module, owner);
+	} else if (owner) {
+		struct Module *module = get_or_new_module(owner);
 		struct Tracenode *leaf = merge_into_module(node, module);
 		if (node->record) {
 			if (!leaf->record)
@@ -1131,6 +1133,7 @@ static void do_gather_tracenodes_by_module(struct Tracenode *node, void *blob)
 			}
 		}
 	}
+	free(module_name);
 }
 
 static int comp_module_mem(const void *x, const void *y) {

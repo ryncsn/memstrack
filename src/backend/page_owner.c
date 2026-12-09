@@ -22,7 +22,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
+#include <limits.h>
 #include <poll.h>
 #include <malloc.h>
 #include <errno.h>
@@ -37,17 +39,17 @@
 
 static char *page_owner_file;
 
-static char *memcg_info[] = {
+static const char *page_owner_metadata[] = {
 	"Slab cache page",
 	"Charged ",
+	"Page has been migrated, last migrate reason: ",
 };
 
-static int is_memcg_info(char *str)
+static bool is_page_owner_metadata(const char *line)
 {
-	for (int i = 0;
-	     i < sizeof(memcg_info) / sizeof(__typeof__(memcg_info[0]));
-	     i++) {
-		if (!strncmp(str, memcg_info[i], strlen(memcg_info[i]))) {
+	for (size_t i = 0; i < sizeof(page_owner_metadata) / sizeof(page_owner_metadata[0]); i++) {
+		const char *prefix = page_owner_metadata[i];
+		if (!strncmp(line, prefix, strlen(prefix))) {
 			return true;
 		}
 	}
@@ -55,11 +57,11 @@ static int is_memcg_info(char *str)
 }
 
 static struct Tracenode* __process_stacktrace(
-		struct Tracenode *tn, struct PageEvent *pe, char *line, FILE *file)
+		struct Tracenode *tn, char *line, FILE *file)
 {
 	struct Tracenode *tp = NULL;
 	char *callsite;
-	int callsite_len;
+	size_t callsite_len;
 	unsigned long len;
 
 retry:
@@ -74,7 +76,7 @@ retry:
 		return NULL;
 	}
 
-	if (is_memcg_info(line))
+	if (is_page_owner_metadata(line))
 		goto retry;
 
 	/* Empty line, end of a stacktrace */
@@ -86,34 +88,34 @@ retry:
 		log_error("Page owner stacktrace malformed.\n");
 		return NULL;
 	}
-	line++;
-
-	callsite_len = strlen(line) - 1;
-	while (callsite_len > 0 && isspace(line[callsite_len]))
+	callsite_len = len;
+	while (callsite_len > 0 && isspace((unsigned char)line[callsite_len - 1]))
 		callsite_len--;
 
-	if (callsite_len < 1) {
+	if (callsite_len <= 1) {
 		log_error("Page owner stacktrace contains empty line.\n");
 		return NULL;
 	}
-	callsite = strndup(line, callsite_len);
+	callsite = strndup(line + 1, callsite_len - 1);
 
 	// Process next traceline
-	tp = __process_stacktrace(tn, pe, line, file);
+	tp = __process_stacktrace(tn, line, file);
 	if (tp == NULL) {
 		free(callsite);
 		return NULL;
 	}
 
 	tp = get_or_new_child_tracenode(tp, callsite);
-	update_tracenode_record(tp, pe);
+	if (tp->key != callsite)
+		free(callsite);
 
 	return tp;
 }
 
 static int page_owner_handle_header(struct PageEvent *event, char *line, FILE *file) {
 	char *arg, *end;
-	int pfn;
+	long order;
+	unsigned long pfn;
 	unsigned long len;
 
 	len = strlen(line);
@@ -122,8 +124,9 @@ static int page_owner_handle_header(struct PageEvent *event, char *line, FILE *f
 
 	if (strncmp(line, PAGE_ALLOC_HEADER, len) == 0) {
 		arg = line + len;
-		strtol(arg, &end, 10);
-		if (end == arg || *end != ',') {
+		order = strtol(arg, &end, 10);
+		if (end == arg || *end != ',' || order < 0 ||
+		    order >= (long)(sizeof(long) * CHAR_BIT - 1)) {
 			log_error("Failed to parse page order.");
 			return -1;
 		}
@@ -143,7 +146,7 @@ static int page_owner_handle_header(struct PageEvent *event, char *line, FILE *f
 
 	if (strncmp(line, PFN_HEADER, len) == 0) {
 		arg = line + len;
-		pfn = strtol(arg, &end, 10);
+		pfn = strtoul(arg, &end, strncasecmp(arg, "0x", 2) == 0 ? 16 : 10);
 		if (end == arg || *end != ' ') {
 			log_error("Failed to parse page pfn.");
 			return -1;
@@ -153,7 +156,7 @@ static int page_owner_handle_header(struct PageEvent *event, char *line, FILE *f
 		return -1;
 	}
 
-	event->pages_alloc = 1;
+	event->pages_alloc = 1L << order;
 	event->pfn = pfn;
 
 	return 0;
@@ -163,6 +166,7 @@ static int page_owner_process_all(FILE *file) {
 	int ret;
 	struct PageEvent pe = {0};
 	struct Task *task;
+	struct Tracenode *leaf;
 	char line[MAX_LINE];
 
 	task = get_or_new_task_with_name(0, "<early-init>");
@@ -172,7 +176,11 @@ static int page_owner_process_all(FILE *file) {
 		if (ret)
 			return ret;
 
-		__process_stacktrace(to_tracenode(task), &pe, line, file);
+		leaf = __process_stacktrace(to_tracenode(task), line, file);
+		if (!leaf)
+			return -1;
+		if (leaf != to_tracenode(task))
+			update_tracenode_record(leaf, &pe);
 	}
 	log_debug("Done.\n");
 
