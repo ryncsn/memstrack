@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -273,7 +274,9 @@ static int compStackNode(const struct TreeNode *root, const void *key) {
 	if (key_type == KEY_SYMBOL) {
 		return strcmp(root_data->symbol, key);
 	} else {
-		return (long long)root_data->addr - (long long)key;
+		uintptr_t a = (uintptr_t)root_data->addr;
+		uintptr_t b = (uintptr_t)key;
+		return (a > b) - (a < b);
 	}
 }
 
