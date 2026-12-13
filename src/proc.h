@@ -21,7 +21,7 @@
 #define SLABINFO "/proc/slabinfo"
 #define SLABINFO_DEBUG_HEAD "slabinfo - version: 2.1 (statistics)\n"
 #define SLABINFO_HEAD "slabinfo - version: 2.1\n"
-#define SLAB_NAME_LEN 18
+#define SLAB_NAME_LEN 64
 
 #define ZONEINFO "/proc/zoneinfo"
 #define ZONENAMELEN 32

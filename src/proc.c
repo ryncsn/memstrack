@@ -30,17 +30,18 @@ static struct slab_info *slab_info_table;
 static int slab_info_size = 0, slab_info_number = 0;
 
 static int sort_slab(const void *a, const void *b) {
-	struct slab_info *info_a = (struct slab_info*)a;
-	struct slab_info *info_b = (struct slab_info*)b;
+	const struct slab_info *ia = a, *ib = b;
+	unsigned long pa = ia->num_slabs * ia->pagesperslab;
+	unsigned long pb = ib->num_slabs * ib->pagesperslab;
 
-	return (info_b->num_slabs * info_b->pagesperslab) - (info_a->num_slabs * info_a->pagesperslab);
+	return (pb > pa) - (pb < pa);
 }
 
 int print_slab_usage()
 {
 	FILE *file;
 	char line[PROC_MAX_LINE];
-	int slab_debug, total_pages, entry_number;
+	int entry_number = 0;
 	struct slab_info *entry;
 
 	file = fopen(SLABINFO, "r");
@@ -48,16 +49,10 @@ int print_slab_usage()
 		return -EINVAL;
 	}
 
-	entry_number = 0;
-	total_pages = 0;
-
 	for (int line_number = 0; fgets(line, PROC_MAX_LINE, file); ++line_number) {
 		if (line_number == 0) {
-			if (!strncmp(line, SLABINFO_DEBUG_HEAD, sizeof(SLABINFO_DEBUG_HEAD))) {
-				slab_debug = 1;
-			} else if (!strncmp(line, SLABINFO_HEAD, sizeof(SLABINFO_HEAD))) {
-				slab_debug = 0;
-			} else {
+			if (strncmp(line, SLABINFO_DEBUG_HEAD, sizeof(SLABINFO_DEBUG_HEAD)) &&
+			    strncmp(line, SLABINFO_HEAD, sizeof(SLABINFO_HEAD))) {
 				/* Unrecognized ? */
 				fclose(file);
 				return -EINVAL;
@@ -70,38 +65,30 @@ int print_slab_usage()
 			continue;
 		}
 
-		entry_number = line_number - 2;
-		if (entry_number >= slab_info_number) {
-			slab_info_number = entry_number;
-			if (slab_info_number >= slab_info_size) {
-				if (slab_info_size == 0) {
-					slab_info_size = 32;
-					slab_info_table = malloc(slab_info_size * sizeof(*slab_info_table));
-				} else {
-					struct slab_info *slab_info_new;
-
-					slab_info_size *= 2;
-					slab_info_new = malloc(slab_info_size * sizeof(*slab_info_table));
-					memcpy(slab_info_new, slab_info_table, sizeof(*slab_info_table) * slab_info_size / 2);
-					free(slab_info_table);
-					slab_info_table = slab_info_new;
-				}
+		if (entry_number >= slab_info_size) {
+			int new_size = slab_info_size ? slab_info_size * 2 : 32;
+			struct slab_info *tmp = realloc(slab_info_table, new_size * sizeof(*tmp));
+			if (!tmp) {
+				fclose(file);
+				return -ENOMEM;
 			}
+			slab_info_table = tmp;
+			slab_info_size = new_size;
 		}
 
 		entry = &slab_info_table[entry_number];
-
-		sscanf(line, "%s %lu %lu %u %u %d : tunables %u %u %u : slabdata %lu %lu %lu",
+		if (sscanf(line, "%63s %lu %lu %u %u %u : tunables %u %u %u : slabdata %lu %lu %lu",
 				entry->name, &entry->active_objs, &entry->num_objs,
 				&entry->objsize, &entry->objperslab, &entry->pagesperslab,
 				&entry->limit, &entry->batchcount, &entry->sharedfactor,
-				&entry->active_slabs, &entry->num_slabs, &entry->sharedavail);
-
-		total_pages += entry->num_slabs * entry->pagesperslab;
+				&entry->active_slabs, &entry->num_slabs, &entry->sharedavail) == 12) {
+			entry_number++;
+		}
 	}
 
 	slab_info_number = entry_number;
-	qsort((void*)slab_info_table, slab_info_number, sizeof(struct slab_info), sort_slab);
+	if (slab_info_number > 1)
+		qsort((void*)slab_info_table, slab_info_number, sizeof(struct slab_info), sort_slab);
 
 	log_info("Top Slab Usage:\n");
 	for (int i = 0; i < slab_info_number; ++i) {
