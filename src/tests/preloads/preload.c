@@ -18,23 +18,15 @@ const char* zone_info_fixture = \
 "  start_pfn:           1048576\n"
 "";
 
-const char* zone_info_tempfile = "/tmp/.memstrack-zone-fixture";
-
 FILE *fopen(const char *path, const char *mode) {
-	FILE *tmp;
 	FILE *(*original_fopen)(const char*, const char*);
 
 	original_fopen = dlsym(RTLD_NEXT, "fopen");
 
 	if (strncmp(path, ZONEINFO, sizeof(ZONEINFO)) == 0) {
-		tmp = (*original_fopen)(zone_info_tempfile, "w");
-		if (!tmp)
-			return NULL;
-
-		fprintf(tmp, "%s", zone_info_fixture);
-		fclose(tmp);
-
-		return (*original_fopen)(zone_info_tempfile, mode);
+		return fmemopen((void *)zone_info_fixture, strlen(zone_info_fixture), "r");
+	} else if (strcmp(path, "/proc/kallsyms") == 0 && getenv("MEMSTRACK_TEST_KALLSYMS")) {
+		return (*original_fopen)(getenv("MEMSTRACK_TEST_KALLSYMS"), mode);
 	} else {
 		return (*original_fopen)(path, mode);
 	}
