@@ -49,14 +49,16 @@ unittests: $(if $(TEST),$(TEST),$(MEMSTRACT_TESTS)) $(MEMSTRACT_TEST_PRELOAD)
 unittests-run: unittests
 	@echo "STARTING UNIT TESTS";
 	@echo "---------------------------------------------------";
-	@for f in $(if $(TEST),$(TEST),$(MEMSTRACT_TESTS)); do\
+	@failed=0; \
+	for f in $(if $(TEST),$(TEST),$(MEMSTRACT_TESTS)); do\
 		echo "EXECUTING with TEST=$${f}";\
 		echo "---------------------------------------------------";\
-		sh -c "LD_PRELOAD=$(MEMSTRACT_TEST_PRELOAD) $${f} && \
-		printf '\nTEST PASSED\n' || \
-		printf '\nTEST FAILED\n'";\
+		LD_PRELOAD=$(MEMSTRACT_TEST_PRELOAD) $${f} && \
+			printf '\nTEST PASSED\n' || \
+			{ printf '\nTEST FAILED\n'; failed=1; }; \
 		echo "---------------------------------------------------";\
-	done
+	done; \
+	exit $$failed
 
 # Include all dependencies
 include $(MEMSTRACT_DEPS)
