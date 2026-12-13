@@ -20,7 +20,9 @@
 #define _GNU_SOURCE
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <poll.h>
 #include <malloc.h>
 
@@ -58,7 +60,7 @@ int ftrace_read_next_valid_line(char *buffer, int size, FILE *trace_file) {
 		ret = fgets(buffer, size, trace_file);
 	} while (ret && ret[0] == '#');
 
-	if (strstr(buffer, "LOST")) {
+	if (ret && strstr(buffer, "LOST")) {
 		log_error("%s", buffer);
 	}
 
@@ -71,7 +73,8 @@ int ftrace_cleanup(FILE **file) {
 	set_trace("", "set_event");
 	set_trace("0", "events/kmem/filter");
 	set_trace("", "trace_options");
-	fclose(*file);
+	if (*file)
+		fclose(*file);
 	return 0;
 }
 
@@ -87,10 +90,11 @@ int ftrace_setup(FILE **file, const char* trace_events) {
 	set_trace("sym-offset", "trace_options");
 	set_trace("print-parent", "trace_options");
 	*file = fopen(TRACE_FILE, "r");
-	return 0;
+	return *file ? 0 : errno;
 }
 
 static FILE* ftrace_file;
+static struct pollfd *ftrace_fd;
 char ftrace_line[MAX_LINE];
 unsigned int lookahead;
 
@@ -99,45 +103,30 @@ static struct PageEvent pevent;
 static char *event;
 
 static void __ignore_stacktrace() {
-	// Igore possible following stacktrace
+	// Ignore possible following stacktrace
 	do {
 		lookahead = !!ftrace_read_next_valid_line(ftrace_line, MAX_LINE, ftrace_file);
-	} while (strncmp(ftrace_line, FTRACE_STACK_TRACE_SIGN, strlen(FTRACE_STACK_TRACE_SIGN) - 1) == 0);
-
+	} while (lookahead && strncmp(ftrace_line, FTRACE_STACK_TRACE_SIGN, sizeof(FTRACE_STACK_TRACE_SIGN) - 1) == 0);
 }
 
 static struct StackNode* __process_stacktrace() {
 	lookahead = !!ftrace_read_next_valid_line(ftrace_line, MAX_LINE, ftrace_file);
-	if (!lookahead) {
-		// EOF
+	if (!lookahead || strncmp(ftrace_line, FTRACE_STACK_TRACE_SIGN, sizeof(FTRACE_STACK_TRACE_SIGN) - 1) != 0)
 		return NULL;
-	}
-	if (strncmp(ftrace_line, FTRACE_STACK_TRACE_SIGN, strlen(FTRACE_STACK_TRACE_SIGN) - 1) != 0) {
-		// Read ahead end of trace
+
+	const char *arg = ftrace_line + sizeof(FTRACE_STACK_TRACE_SIGN) - 1;
+	size_t len = strlen(arg);
+	while (len > 0 && (arg[len - 1] == '\n' || arg[len - 1] == '\r'))
+		len--;
+	if (!len)
 		return NULL;
-	}
 
-	struct StackNode *tp = NULL;
-	char callsite[MAX_SYMBOL], *callsite_arg = NULL;
-	int callsite_len = 0;
-	char *key;
-	callsite_arg = ftrace_line + strlen(FTRACE_STACK_TRACE_SIGN);
-	callsite_len = strnlen(callsite_arg, MAX_SYMBOL);
-	strncpy(callsite, callsite_arg, MAX_SYMBOL);
-	callsite[callsite_len - 1] = '\0';
+	char *key = strndup(arg, len);
+	struct StackNode *tp = __process_stacktrace();
+	struct StackNode *parent = tp ? tp : to_tracenode(task);
 
-	// Process next traceline
-	tp = __process_stacktrace();
-
-	key = strdup(callsite);
-	if (tp == NULL) {
-		tp = get_or_new_child_tracenode(to_tracenode(task), key);
-		update_tracenode_record_shallow(to_tracenode(task), &pevent);
-	} else {
-		tp = get_or_new_child_tracenode(tp, key);
-		update_tracenode_record_shallow(tp, &pevent);
-	}
-
+	update_tracenode_record_shallow(parent, &pevent);
+	tp = get_or_new_child_tracenode(parent, key);
 	if (tp->key != key)
 		free(key);
 
@@ -161,6 +150,7 @@ int ftrace_handling_init() {
 }
 
 int ftrace_apply_fds(struct pollfd *fds) {
+	ftrace_fd = fds;
 	fds[0].fd = fileno(ftrace_file);
 	fds[0].events = POLLIN;
 	return 0;
@@ -171,24 +161,25 @@ int ftrace_handling_clean() {
 }
 
 int ftrace_handle_mm_page_alloc() {
-	char *page_arg, *pfn_arg, *order_arg, *migratetype_arg, *gfp_flags_arg;
+	char *page_arg = strtok(NULL, " ");
+	char *pfn_arg = strtok(NULL, " ");
+	char *order_arg = strtok(NULL, " ");
 
-	page_arg = strtok(NULL, " ") + sizeof("page=") - 1;
-	pfn_arg = strtok(NULL, " ") + sizeof("pfn=") - 1;
-	order_arg = strtok(NULL, " ") + sizeof("order=") - 1;
-	migratetype_arg = strtok(NULL, " ") + sizeof("migratetype=") - 1;
-	gfp_flags_arg = strtok(NULL, " ") + sizeof("gfp_flags=") - 1;
+	if (!page_arg || !pfn_arg || !order_arg ||
+	    strncmp(pfn_arg, "pfn=", 4) || strncmp(order_arg, "order=", 6)) {
+		task = NULL;
+		return -1;
+	}
 
-	int order, pfn;
-	sscanf(order_arg, "%u", &order);
-	sscanf(pfn_arg, "%u", &pfn);
+	unsigned long pfn = strtoul(pfn_arg + 4, NULL, 0);
+	unsigned long order = strtoul(order_arg + 6, NULL, 0);
+	if (order >= sizeof(long) * 8 - 1) {
+		task = NULL;
+		return -1;
+	}
 
 	pevent.pfn = pfn;
-	pevent.pages_alloc = 1;
-
-	for (int i = 0; i < order; i++) {
-		pevent.pages_alloc *= 2;
-	}
+	pevent.pages_alloc = 1L << order;
 
 	return 0;
 }
@@ -237,17 +228,15 @@ static void do_ftrace_process() {
 			__ignore_stacktrace();
 		} else {
 			tn = __process_stacktrace();
-
-			// New leaf
-			if (tn && !tn->record)
+			if (tn)
 				update_tracenode_record(tn, &pevent);
-
 			task = NULL;
 		}
 	} else {
 		char *task_info = NULL, *event_info = NULL, *pid_arg = NULL;
 		unsigned int pid = 0;
 
+		task = NULL;
 		task_info = ftrace_line;
 		event_info = pre_last;
 		pid_arg = pre_last;
@@ -281,15 +270,11 @@ static void do_ftrace_process() {
 			task_info++;
 		}
 
-		// char *event, *callsite;
 		event = strtok(event_info, " ");
-		// callsite = strtok(NULL, " ");
-		task = get_or_new_task_with_name(pid, task_info);
-
-		// if (strncmp(event, "kmem_cache_alloc:", sizeof("kmem_cache_alloc:") - 2) == 0) {
-		// 	ftrace_handle_kmem_cache_alloc();
-		// }
-		if (strncmp(event, "mm_page_alloc:", sizeof("kmem_page_alloc:") - 2) == 0) {
+		if (!event)
+			return;
+		if (strcmp(event, "mm_page_alloc:") == 0) {
+			task = get_or_new_task_with_name(pid, task_info);
 			ftrace_handle_mm_page_alloc();
 		} else {
 			log_warn("Unexpected event %s\n", event_info);
@@ -298,12 +283,15 @@ static void do_ftrace_process() {
 }
 
 int ftrace_handling_process() {
+	if (ftrace_fd && !(ftrace_fd->revents & (POLLIN | POLLHUP)))
+		return 0;
+
 	while (lookahead) {
 		lookahead = 0;
 		do_ftrace_process();
 	}
 
-	ftrace_read_next_valid_line(ftrace_line, MAX_LINE, ftrace_file);
-	do_ftrace_process();
+	if (ftrace_read_next_valid_line(ftrace_line, MAX_LINE, ftrace_file))
+		do_ftrace_process();
 	return 0;
 }
