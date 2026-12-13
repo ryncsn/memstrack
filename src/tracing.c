@@ -234,12 +234,12 @@ struct {
 
 int mem_tracing_init() {
 	// unsigned long total_pages;
-	struct zone_info *zone, *tmp;
+	struct zone_info *zone = NULL, *tmp;
 
 	page_size = getpagesize();
 
-	// total_pages = sysconf(_SC_PHYS_PAGES);
-	parse_zone_info(&zone);
+	if (parse_zone_info(&zone) != 0)
+		return -1;
 	start_pfn = ULONG_MAX;
 	max_pfn = 0;
 
@@ -249,13 +249,16 @@ int mem_tracing_init() {
 		if (max_pfn < zone->spanned + zone->start_pfn)
 			max_pfn = zone->spanned + zone->start_pfn;
 
-		if (start_pfn > zone->min)
-			start_pfn = zone->min;
+		if (start_pfn > zone->start_pfn)
+			start_pfn = zone->start_pfn;
 
 		tmp = zone;
 		zone = zone->next_zone;
 		free(tmp);
 	}
+
+	if (!max_pfn)
+		return -1;
 
 	// with MAP_ANONYMOUS and MAP_NORESERVE, it can alloc more virtual memory
 	// than actually available memory. So even big memory hole that make the map large that avaiable memory

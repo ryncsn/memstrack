@@ -130,7 +130,8 @@ match:
 	va_end (args);
 
 	/* Read a new line as this line is already parsed to avoid parsing it again */
-	fgets(buf, PROC_MAX_LINE, file);
+	if (!fgets(buf, PROC_MAX_LINE, file))
+		buf[0] = '\0';
 
 	return 0;
 }
@@ -141,33 +142,35 @@ int parse_zone_info(struct zone_info **zone)
 	char line[PROC_MAX_LINE] = "", zone_name[ZONENAMELEN];
 	int node;
 
+	*zone = NULL;
 	file = fopen(ZONEINFO, "r");
 	if (!file) {
 		return -EINVAL;
 	}
 
 	for (;;) {
-		if (parse_keyword(1, file, line, "Node", NULL, "Node %d, zone %s", &node, zone_name))
+		if (parse_keyword(1, file, line, "Node", NULL, "Node %d, zone %31s", &node, zone_name))
 			break;
 
-		*zone = calloc(sizeof(struct zone_info), 1);
+		*zone = calloc(1, sizeof(struct zone_info));
 		if (!*zone) {
 			log_error("Failed to alloc memory.\n");
+			fclose(file);
 			m_exit(1);
 		}
 		(*zone)->node = node;
-		strncpy((*zone)->name, zone_name, ZONENAMELEN);
+		strncpy((*zone)->name, zone_name, ZONENAMELEN - 1);
 
 		log_debug("Trying to parse node %d zone %s\n", node, zone_name);
 
 		if (
-			parse_keyword(1, file, line, "free", "Node", "free %lu", &(*zone)->free) ||
-			parse_keyword(0, file, line, "min", NULL, "min %lu", &(*zone)->min) ||
-			parse_keyword(0, file, line, "low", NULL, "low %lu", &(*zone)->low) ||
-			parse_keyword(0, file, line, "high", NULL, "low %lu", &(*zone)->high) ||
-			parse_keyword(0, file, line, "spanned", NULL, "spanned %lu", &(*zone)->spanned) ||
-			parse_keyword(0, file, line, "present", NULL, "present %lu", &(*zone)->present) ||
-			parse_keyword(0, file, line, "managed", NULL, "managed %lu", &(*zone)->managed) ||
+			parse_keyword(1, file, line, "pages free", "Node", "pages free %lu", &(*zone)->free) ||
+			parse_keyword(1, file, line, "min", "Node", "min %lu", &(*zone)->min) ||
+			parse_keyword(1, file, line, "low", "Node", "low %lu", &(*zone)->low) ||
+			parse_keyword(1, file, line, "high", "Node", "high %lu", &(*zone)->high) ||
+			parse_keyword(1, file, line, "spanned", "Node", "spanned %lu", &(*zone)->spanned) ||
+			parse_keyword(1, file, line, "present", "Node", "present %lu", &(*zone)->present) ||
+			parse_keyword(1, file, line, "managed", "Node", "managed %lu", &(*zone)->managed) ||
 			parse_keyword(1, file, line, "start_pfn", "Node", "start_pfn: %lu", &(*zone)->start_pfn)
 		) {
 			free(*zone);
