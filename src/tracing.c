@@ -91,15 +91,17 @@ int symbol_table_len;
 
 static struct Symbol* kaddr_to_symbol(trace_addr_t addr) {
 	int left = 0, right = symbol_table_len, mid;
+	uintptr_t target = (uintptr_t)addr;
 
-	if (!symbol_table || symbol_table_len <= 0 || addr < symbol_table[0].addr)
+	if (!symbol_table || symbol_table_len <= 0 || target < (uintptr_t)symbol_table[0].addr)
 		return NULL;
 
 	while (left + 1 < right) {
 		mid = left + (right - left) / 2;
-		if (symbol_table[mid].addr > addr) {
+		uintptr_t cur = (uintptr_t)symbol_table[mid].addr;
+		if (cur > target) {
 			right = mid;
-		} else if (symbol_table[mid].addr < addr) {
+		} else if (cur < target) {
 			left = mid;
 		} else {
 			return symbol_table + mid;
@@ -624,21 +626,16 @@ struct json_marker {
 };
 
 static int comp_symbol(const void *x, const void *y) {
-	struct Symbol *sa = (struct Symbol*)x;
-	struct Symbol *sb = (struct Symbol*)y;
-
-	if (sa->addr > sb->addr)
-		return 1;
-	else if (sa->addr < sb->addr)
-		return -1;
-	else return 0;
+	uintptr_t a = (uintptr_t)((const struct Symbol *)x)->addr;
+	uintptr_t b = (uintptr_t)((const struct Symbol *)y)->addr;
+	return (a > b) - (a < b);
 }
 
 void load_kallsyms() {
 	struct Symbol_buf {
 		struct Symbol symbol;
 		struct Symbol_buf *next;
-	} *symbol_buf_head, **sym_buf_tail_p, *symbol_buf_tmp;
+	} *symbol_buf_head = NULL, **sym_buf_tail_p, *symbol_buf_tmp;
 
 	sym_buf_tail_p = &symbol_buf_head;
 
@@ -662,35 +659,47 @@ void load_kallsyms() {
 		return;
 	}
 
-	while(fgets(read_buf, 4096, proc_kallsyms)) {
+	while (fgets(read_buf, sizeof(read_buf), proc_kallsyms)) {
 		unsigned long long addr;
-		char *addr_arg = strtok(read_buf, " \t");
-		char *type_arg = strtok(NULL, " \t");
-		char *symbol_arg = strtok(NULL, " \t");
-		char *module_arg = strtok(NULL, " \t");
+		char *addr_arg = strtok(read_buf, " \t\r\n");
+		char *type_arg = strtok(NULL, " \t\r\n");
+		char *symbol_arg = strtok(NULL, " \t\r\n");
+		char *module_arg = strtok(NULL, " \t\r\n");
+
+		if (!addr_arg || !type_arg || !symbol_arg || sscanf(addr_arg, "%llx", &addr) != 1)
+			continue;
 
 		struct Symbol_buf *symbol = malloc(sizeof(struct Symbol_buf));
+		if (!symbol) {
+			log_error("Failed to alloc memory.\n");
+			fclose(proc_kallsyms);
+			m_exit(1);
+		}
 		if (module_arg) {
-			module_arg[strlen(module_arg) - 1] = '\0';
-			module_arg[strlen(module_arg) - 1] = '\0';
-			module_arg++;
+			size_t mlen = strlen(module_arg);
+			if (mlen >= 2 && module_arg[0] == '[' && module_arg[mlen - 1] == ']') {
+				module_arg[mlen - 1] = '\0';
+				module_arg++;
+			}
 			symbol->symbol.module_name = strdup(module_arg);
 		} else {
-			symbol_arg[strlen(symbol_arg) - 1] = '\0';
 			symbol->symbol.module_name = NULL;
 		}
 
 		symbol->symbol.type = *type_arg;
-		sscanf(addr_arg, "%llx", &addr);
 		symbol->symbol.sym_name = strdup(symbol_arg);
+		symbol->symbol.addr = (trace_addr_t)(uintptr_t)addr;
+		symbol->next = NULL;
 		*sym_buf_tail_p = symbol;
 		sym_buf_tail_p = &symbol->next;
-		symbol->symbol.addr = (trace_addr_t)addr;
 
-		symbol_table_len ++;
+		symbol_table_len++;
 	}
 
 	fclose(proc_kallsyms);
+
+	if (!symbol_table_len)
+		return;
 
 	symbol_table = malloc(sizeof(struct Symbol) * symbol_table_len);
 	if (!symbol_table) {
@@ -699,17 +708,14 @@ void load_kallsyms() {
 	}
 
 	for (int i = 0; i < symbol_table_len; ++i) {
-		symbol_table[i].addr = symbol_buf_head->symbol.addr;
-		symbol_table[i].module_name = symbol_buf_head->symbol.module_name;
-		symbol_table[i].sym_name = symbol_buf_head->symbol.sym_name;
-		symbol_table[i].type = symbol_buf_head->symbol.type;
+		symbol_table[i] = symbol_buf_head->symbol;
 		symbol_buf_tmp = symbol_buf_head;
 		symbol_buf_head = symbol_buf_head->next;
-
 		free(symbol_buf_tmp);
 	}
 
-	qsort((void*)symbol_table, symbol_table_len, sizeof(struct Symbol), comp_symbol);
+	if (symbol_table_len > 1)
+		qsort((void*)symbol_table, symbol_table_len, sizeof(struct Symbol), comp_symbol);
 }
 
 int for_each_tracenode_ret(
@@ -858,19 +864,9 @@ void unextend_tracenode(struct StackNode* tracenode) {
 }
 
 static int comp_tracenode_mem(const void *x, const void *y) {
-	long long x_mem, y_mem;
-
-	struct StackNode *x_n = container_of(*(struct TreeNode**)x, struct StackNode, node);
-	struct StackNode *y_n = container_of(*(struct TreeNode**)y, struct StackNode, node);
-
-	x_mem = x_n->record->pages_alloc * page_size;
-	y_mem = y_n->record->pages_alloc * page_size;
-
-	if (x_mem == y_mem) {
-		return 0;
-	} else {
-		return (y_mem - x_mem) > 0 ? 1 : -1;
-	}
+	long xa = (*(struct StackNode * const *)x)->record->pages_alloc;
+	long ya = (*(struct StackNode * const *)y)->record->pages_alloc;
+	return (ya > xa) - (ya < xa);
 }
 
 static void tracenode_iter_count(struct StackNode* _, void *blob) {
@@ -894,6 +890,8 @@ struct StackNode **collect_tracenodes_sorted(struct StackNode *root, int *count,
 	struct StackNode **nodes, **tail;
 
 	*count = get_tracenode_num(root);
+	if (!*count)
+		return NULL;
 	tail = nodes = malloc(*count * sizeof(struct StackNode*));
 	if (!nodes) {
 		log_error("Failed to alloc memory.\n");
@@ -907,25 +905,16 @@ struct StackNode **collect_tracenodes_sorted(struct StackNode *root, int *count,
 		else
 			populate_tracenode(nodes[i]);
 	}
-	qsort((void*)nodes, *count, sizeof(struct TreeNode*), comp_tracenode_mem);
+	if (*count > 1)
+		qsort((void*)nodes, *count, sizeof(struct StackNode*), comp_tracenode_mem);
 
 	return nodes;
 }
 
 static int comp_task_mem(const void *x, const void *y) {
-	long long x_mem, y_mem;
-
-	struct Task *x_t = *(struct Task**)x;
-	struct Task *y_t = *(struct Task**)y;
-
-	x_mem = x_t->tracenode.record->pages_alloc * page_size;
-	y_mem = y_t->tracenode.record->pages_alloc * page_size;
-
-	if (x_mem == y_mem) {
-		return 0;
-	} else {
-		return (y_mem - x_mem) > 0 ? 1 : -1;
-	}
+	long xa = (*(struct Task * const *)x)->tracenode.record->pages_alloc;
+	long ya = (*(struct Task * const *)y)->tracenode.record->pages_alloc;
+	return (ya > xa) - (ya < xa);
 }
 
 struct Task **collect_tasks_sorted(int shallow, int *count) {
@@ -933,7 +922,11 @@ struct Task **collect_tasks_sorted(int shallow, int *count) {
 	struct Task **tasks;
 	int i = 0;
 
-	tasks = malloc(active_task_map.size * sizeof(struct Task*));
+	*count = active_task_map.size;
+	if (!*count)
+		return NULL;
+
+	tasks = malloc(*count * sizeof(struct Task*));
 	if (!tasks) {
 		log_error("Failed to alloc memory.\n");
 		m_exit(1);
@@ -949,9 +942,9 @@ struct Task **collect_tasks_sorted(int shallow, int *count) {
 
 		i++;
 	}
-	qsort((void*)tasks, active_task_map.size, sizeof(struct Task*), comp_task_mem);
+	if (*count > 1)
+		qsort((void*)tasks, *count, sizeof(struct Task*), comp_task_mem);
 
-	*count = active_task_map.size;
 	return tasks;
 }
 
@@ -1074,12 +1067,11 @@ static unsigned int comp_module(const struct HashNode *hnode, const void *key) {
 }
 
 static unsigned int hash_module(const void *key) {
-	const char *name = key;
-	int hash = 42;
+	const unsigned char *name = key;
+	unsigned int hash = 42;
 
-	for (int i = 0; i < (int)strlen(name); ++i) {
-		hash = hash * 31 + name[i];
-	}
+	while (*name)
+		hash = hash * 31 + *name++;
 
 	return hash;
 }
@@ -1149,19 +1141,9 @@ static void do_gather_tracenodes_by_module(struct StackNode *node, void *blob)
 }
 
 static int comp_module_mem(const void *x, const void *y) {
-	long long x_mem, y_mem;
-
-	struct Module *x_t = *(struct Module**)x;
-	struct Module *y_t = *(struct Module**)y;
-
-	x_mem = x_t->tracenode.record->pages_alloc * page_size;
-	y_mem = y_t->tracenode.record->pages_alloc * page_size;
-
-	if (x_mem == y_mem) {
-		return 0;
-	} else {
-		return (y_mem - x_mem) > 0 ? 1 : -1;
-	}
+	long xa = (*(struct Module * const *)x)->tracenode.record->pages_alloc;
+	long ya = (*(struct Module * const *)y)->tracenode.record->pages_alloc;
+	return (ya > xa) - (ya < xa);
 }
 
 static bool modules_gathered;
