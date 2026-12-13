@@ -81,22 +81,22 @@ retry:
 	if (line[0] == '\n' || line[0] == '\r')
 		return tn;
 
-	// Skip the leading space by + 1
+	// Skip the leading space without mutating line
 	if (line[0] != ' ') {
 		log_error("Page owner stacktrace malformed.\n");
 		return NULL;
 	}
-	line++;
 
-	callsite_len = strlen(line) - 1;
-	while (callsite_len > 0 && isspace(line[callsite_len]))
+	char *sym = line + 1;
+	callsite_len = strlen(sym);
+	while (callsite_len > 0 && isspace((unsigned char)sym[callsite_len - 1]))
 		callsite_len--;
 
 	if (callsite_len < 1) {
 		log_error("Page owner stacktrace contains empty line.\n");
 		return NULL;
 	}
-	callsite = strndup(line, callsite_len);
+	callsite = strndup(sym, callsite_len);
 
 	// Process next traceline
 	tp = __process_stacktrace(tn, pe, line, file);
@@ -105,8 +105,10 @@ retry:
 		return NULL;
 	}
 
+	update_tracenode_record_shallow(tp, pe);
 	tp = get_or_new_child_tracenode(tp, callsite);
-	update_tracenode_record(tp, pe);
+	if (tp->key != callsite)
+		free(callsite);
 
 	return tp;
 }
@@ -172,7 +174,11 @@ static int page_owner_process_all(FILE *file) {
 		if (ret)
 			return ret;
 
-		__process_stacktrace(to_tracenode(task), &pe, line, file);
+		struct StackNode *leaf = __process_stacktrace(to_tracenode(task), &pe, line, file);
+		if (!leaf)
+			return -1;
+		if (leaf != to_tracenode(task))
+			update_tracenode_record(leaf, &pe);
 	}
 	log_debug("Done.\n");
 
