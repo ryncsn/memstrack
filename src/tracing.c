@@ -301,6 +301,8 @@ static void free_tracenode(struct StackNode *tracenode) {
 		parent->children = NULL;
 	}
 
+	if (key_type == KEY_SYMBOL)
+		free(tracenode->symbol);
 	free(tracenode);
 }
 
@@ -556,17 +558,15 @@ struct Task* try_get_task(long pid) {
 };
 
 struct Task* task_exit(long pid) {
-	struct HashNode *hnode;
-	hnode = get_remove_hash_node(&active_task_map, &pid);
-
-	if (hnode) {
-		return container_of(
-				hnode,
-				struct Task,
-				node);
-	} else {
+	struct HashNode *hnode = get_remove_hash_node(&active_task_map, &pid);
+	if (!hnode)
 		return NULL;
-	}
+
+	struct Task *task = container_of(hnode, struct Task, node);
+	free(task->module_loading);
+	task->module_loading = NULL;
+	insert_hash_node(&exited_task_map, &task->node, &task->pid);
+	return task;
 }
 
 struct Task* get_or_new_task(long pid) {
