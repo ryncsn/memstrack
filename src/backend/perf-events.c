@@ -292,8 +292,13 @@ int perf_events_init(int buf_size)
 		return -1;
 	}
 
+	if (!buf_total_factor) {
+		log_error("No supported perf events found.\n");
+		return -1;
+	}
+
 	buf_size = buf_size / buf_total_factor / page_size;
-	if (buf_size == 0)
+	if (buf_size <= 0)
 		buf_size = 1;
 	buf_per_factor = buf_size * page_size;
 	log_debug("Using buffer size %ldKB\n", buf_per_factor * buf_total_factor / 1024);
@@ -352,7 +357,7 @@ int perf_ring_setup(struct PerfEventRing *ring) {
 retry:
 	perf_fd = sys_perf_event_open(&attr, -1, ring->cpu, -1, 0);
 
-	if (perf_fd <= 0) {
+	if (perf_fd < 0) {
 		if (errno == EMFILE) {
 			struct rlimit rl;
 			if (getrlimit(RLIMIT_NOFILE, &rl) != 0) {
@@ -360,8 +365,14 @@ retry:
 					strerror(errno));
 				return errno;
 			}
+			if (!rl.rlim_cur || rl.rlim_cur == RLIM_INFINITY ||
+			    rl.rlim_cur > RLIM_INFINITY / 2) {
+				log_error("Cannot raise RLIMIT_NOFILE further\n");
+				return EMFILE;
+			}
 			rl.rlim_cur <<= 1;
-			rl.rlim_max <<= 1;
+			if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < rl.rlim_cur)
+				rl.rlim_max = rl.rlim_cur;
 			if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
 				log_error("Error setting rlimit value to be"
 					" rlim_cur(%lu) rlim_max(%lu): %s\n",
@@ -380,8 +391,10 @@ retry:
 	void *perf_mmap = mmap(NULL, ring->event->buf_size, PROT_READ | PROT_WRITE, MAP_SHARED, perf_fd, 0);
 
 	if (perf_mmap == MAP_FAILED) {
-		log_error("Failed mmaping perf ring buffer: %s, %d\n", strerror(errno), ring->event->buf_size);
-		return errno;
+		int err = errno;
+		log_error("Failed mmaping perf ring buffer: %s, %d\n", strerror(err), ring->event->buf_size);
+		close(perf_fd);
+		return err;
 	}
 
 	ring->fd = perf_fd;
