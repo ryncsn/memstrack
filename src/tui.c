@@ -42,10 +42,7 @@
 
 /* To manage tracenodes, sorted and indexed */
 struct StackNodeView {
-	union {
-		bool expended;
-		int height;
-	};
+	bool expanded;
 	int pid;
 	int rev_index;
 	char *title;
@@ -150,7 +147,7 @@ struct sync_marker {
 	int rev_index;
 };
 
-static int tracenode_view_sync(struct StackNode *node, struct sync_marker *marker) {
+static void tracenode_view_sync(struct StackNode *node, struct sync_marker *marker) {
 	struct StackNodeView *view;
 
 	view = &tracenode_views[marker->cur_row];
@@ -159,7 +156,7 @@ static int tracenode_view_sync(struct StackNode *node, struct sync_marker *marke
 	view->tracenode = node;
 	view->parent = marker->parent;
 	view->rev_index = marker->rev_index;
-	view->height = 0;
+	view->expanded = is_tracenode_extended(node);
 
 	if (node->record)
 		memcpy(&view->rec, node->record, sizeof(struct Record));
@@ -179,7 +176,7 @@ static int tracenode_view_sync(struct StackNode *node, struct sync_marker *marke
 		view->title = strdup(get_tracenode_symbol(node));
 	}
 
-	if (is_tracenode_extended(node)) {
+	if (view->expanded) {
 		struct StackNode** nodes;
 		int count;
 
@@ -187,13 +184,11 @@ static int tracenode_view_sync(struct StackNode *node, struct sync_marker *marke
 		for (int i = 0; i < count; ++i) {
 			marker->rev_index = count - i;
 			marker->parent = view;
-			view->height += tracenode_view_sync(nodes[i], marker);
+			tracenode_view_sync(nodes[i], marker);
 		}
 
 		free(nodes);
 	}
-
-	return view->height;
 }
 
 static void sync_tracenode_views(void) {
@@ -206,11 +201,20 @@ static void sync_tracenode_views(void) {
 
 	recalc_tracenode_view_num();
 
-	tracenode_views = realloc(tracenode_views, sizeof(struct StackNodeView) * tracenode_view_num);
-	if (!tracenode_views && tracenode_view_num) {
+	if (!tracenode_view_num) {
+		free(tracenode_views);
+		tracenode_views = NULL;
+		return;
+	}
+
+	struct StackNodeView *tmp = realloc(tracenode_views, sizeof(struct StackNodeView) * tracenode_view_num);
+	if (!tmp) {
+		tracenode_view_num = 0;
 		log_error("Out of memory\n");
 		m_exit(1);
 	}
+	tracenode_views = tmp;
+	memset(tracenode_views, 0, sizeof(*tracenode_views) * tracenode_view_num);
 
 	for (int i = 0; i < top_tracenode_num; ++i) {
 		marker.rev_index = top_tracenode_num - i;
@@ -257,7 +261,8 @@ static int gen_timerfd(unsigned int period)
 	itval.it_value.tv_nsec = ns;
 
 	if (timerfd_settime(fd, 0, &itval, NULL)) {
-		log_error("Failed setting timer period.kn");
+		log_error("Failed setting timer period.\n");
+		close(fd);
 		return -1;
 	}
 
@@ -354,17 +359,15 @@ static void print_tracenode_view(
 		st_end = tui_info.line_cur - 1;
 
 		while (st_start < st_end) {
-			*st_start += *st_end;
-			*st_end = *st_start - *st_end;
-			*st_start -= *st_end;
-			st_start++;
-			st_end--;
+			char tmp = *st_start;
+			*st_start++ = *st_end;
+			*st_end-- = tmp;
 		}
 
 		line_buf_putchar(is_last_child(view) ?
-				 view->expended ?
+				 view->expanded ?
 					 LAST_CHILD_PREFIX_EXT : LAST_CHILD_PREFIX :
-				 view->expended ?
+				 view->expanded ?
 					 NON_LAST_CHILD_PREFIX_EXT : NON_LAST_CHILD_PREFIX);
 		line_buf_putchar(' ');
 		line_buf_puts(view->title + title_offset);
@@ -394,33 +397,24 @@ static void update_tracewin(void) {
 		mvwprintw(trace_win, 0, 1, "         |    Pages   |    Peak    |   Module Name   \n");
 	}
 
-	if (tui_info.highlight_line >= tui_info.active_line_num)
-		tui_info.highlight_line = tui_info.active_line_num - 1;
-
-	if (tui_info.highlight_line < 0)
-		tui_info.highlight_line = 0;
-
-	if (tui_info.highlight_line < 0)
-		tui_info.highlight_line = 0;
-
 	if (tui_info.line_offset > tracenode_view_num - tui_info.line_num)
 		tui_info.line_offset = tracenode_view_num - tui_info.line_num;
-
 	if (tui_info.line_offset < 0)
 		tui_info.line_offset = 0;
-
 	if (tui_info.col_offset < 0)
 		tui_info.col_offset = 0;
 
-	tui_info.active_line_num = 0;
-	for (int i = 0, j; i < tui_info.line_num; ++i) {
-		j = tui_info.line_offset + i;
-		if (j >= tracenode_view_num)
-			break;
+	tui_info.active_line_num = tracenode_view_num - tui_info.line_offset;
+	if (tui_info.active_line_num > tui_info.line_num)
+		tui_info.active_line_num = tui_info.line_num;
 
-		tui_info.active_line_num++;
-		print_tracenode_view(tracenode_views + j, i);
-	}
+	if (tui_info.highlight_line >= tui_info.active_line_num)
+		tui_info.highlight_line = tui_info.active_line_num - 1;
+	if (tui_info.highlight_line < 0)
+		tui_info.highlight_line = 0;
+
+	for (int i = 0; i < tui_info.active_line_num; ++i)
+		print_tracenode_view(tracenode_views + tui_info.line_offset + i, i);
 
 	wrefresh(trace_win);
 }
@@ -458,8 +452,13 @@ static void ui_update_size(void) {
 	if (!trace_win)
 		trace_win = newwin(win_height, win_width, win_starty, win_startx);
 
-	if (!tui_info.line_buf)
+	if (!tui_info.line_buf) {
 		tui_info.line_buf = malloc(tui_info.line_len + 1);
+		if (!tui_info.line_buf) {
+			log_error("Out of memory\n");
+			m_exit(1);
+		}
+	}
 }
 
 static void update_ui(void) {
@@ -489,7 +488,7 @@ void tui_init(void) {
 	load_kallsyms();
 	initscr();
 	keypad(stdscr, TRUE);
-	timeout(-1);
+	nodelay(stdscr, TRUE);
 	curs_set(0);
 	noecho();
 	raw();
@@ -525,12 +524,16 @@ void tui_loop(void) {
 				load_kallsyms();
 				break;
 
-			case ' ':
+			case ' ': {
 				if (tui_info.paused)
 					break;
-				toggle_tracenode_view(tracenode_views + tui_info.highlight_line + tui_info.line_offset);
-				sync_tracenode_views();
+				int idx = tui_info.highlight_line + tui_info.line_offset;
+				if (idx >= 0 && idx < tracenode_view_num) {
+					toggle_tracenode_view(tracenode_views + idx);
+					sync_tracenode_views();
+				}
 				break;
+			}
 
 			case 'p':
 			case 'P':
@@ -586,7 +589,7 @@ void tui_loop(void) {
 	if (ui_fds[1].revents & POLLIN) {
 		uint64_t time;
 		ret = read(ui_fds[1].fd, &time, sizeof(time));
-		if (ret && !tui_info.paused) {
+		if (ret > 0 && !tui_info.paused) {
 			update_top_tracenodes();
 			sync_tracenode_views();
 			update_ui();
