@@ -92,23 +92,21 @@ int symbol_table_len;
 static struct Symbol* kaddr_to_symbol(trace_addr_t addr) {
 	int left = 0, right = symbol_table_len, mid;
 
-	do {
-		mid = (left + right) / 2;
-		if (mid == left || mid == right) {
-			mid = left;
-			break;
-		}
+	if (!symbol_table || symbol_table_len <= 0 || addr < symbol_table[0].addr)
+		return NULL;
 
+	while (left + 1 < right) {
+		mid = left + (right - left) / 2;
 		if (symbol_table[mid].addr > addr) {
 			right = mid;
 		} else if (symbol_table[mid].addr < addr) {
 			left = mid;
 		} else {
-			break;
+			return symbol_table + mid;
 		}
-	} while (1);
+	}
 
-	return symbol_table + mid;
+	return symbol_table + left;
 }
 
 static char* kaddr_to_module(trace_addr_t addr) {
@@ -171,8 +169,10 @@ char* get_tracenode_symbol(struct StackNode *node) {
 
 	if (key_type == KEY_SYMBOL)
 		return node->symbol;
-	else
-		return kaddr_to_sym(node->addr);
+	else {
+		char *sym = kaddr_to_sym(node->addr);
+		return sym ? sym : "(unknown)";
+	}
 }
 
 static unsigned int comp_task(const struct HashNode *hnode, const void* key) {
@@ -715,6 +715,9 @@ int for_each_tracenode_ret(
 		void *blob)
 {
 	int ret;
+	if (!root)
+		return 0;
+
 	ret = op(root, blob);
 	if (ret)
 		return ret;
@@ -738,6 +741,9 @@ void for_each_tracenode(
 		void (*op)(struct StackNode *node, void *blob),
 		void *blob)
 {
+	if (!root)
+		return;
+
 	op(root, blob);
 
 	if (have_left_child(root, node)) {
