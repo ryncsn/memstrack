@@ -115,47 +115,37 @@ retry:
 
 static int page_owner_handle_header(struct PageEvent *event, char *line, FILE *file) {
 	char *arg, *end;
-	int pfn;
-	unsigned long len;
+	unsigned long pfn;
+	long order;
 
-	len = strlen(line);
-	if (len > sizeof(PAGE_ALLOC_HEADER) - 1)
-		len = sizeof(PAGE_ALLOC_HEADER) - 1;
-
-	if (strncmp(line, PAGE_ALLOC_HEADER, len) == 0) {
-		arg = line + len;
-		strtol(arg, &end, 10);
-		if (end == arg || *end != ',') {
-			log_error("Failed to parse page order.");
-			return -1;
-		}
-	} else {
-		log_error("Failed to read page allocation info.");
+	if (strncmp(line, PAGE_ALLOC_HEADER, sizeof(PAGE_ALLOC_HEADER) - 1) != 0) {
+		log_error("Failed to read page allocation info.\n");
+		return -1;
+	}
+	arg = line + sizeof(PAGE_ALLOC_HEADER) - 1;
+	order = strtol(arg, &end, 10);
+	if (end == arg || *end != ',' || order < 0 || order >= (int)(sizeof(long) * 8 - 1)) {
+		log_error("Failed to parse page order.\n");
 		return -1;
 	}
 
 	if (!fgets(line, MAX_LINE, file)) {
-		log_error("Page owner file ended unexpectly.");
+		log_error("Page owner file ended unexpectly.\n");
 		return -1;
 	}
 
-	len = strlen(line);
-	if (len > sizeof(PFN_HEADER) - 1)
-		len = sizeof(PFN_HEADER) - 1;
-
-	if (strncmp(line, PFN_HEADER, len) == 0) {
-		arg = line + len;
-		pfn = strtol(arg, &end, 10);
-		if (end == arg || *end != ' ') {
-			log_error("Failed to parse page pfn.");
-			return -1;
-		}
-	} else {
-		log_error("Failed to read page pfn info.");
+	if (strncmp(line, PFN_HEADER, sizeof(PFN_HEADER) - 1) != 0) {
+		log_error("Failed to read page pfn info.\n");
+		return -1;
+	}
+	arg = line + sizeof(PFN_HEADER) - 1;
+	pfn = strtoul(arg, &end, 10);
+	if (end == arg || *end != ' ') {
+		log_error("Failed to parse page pfn.\n");
 		return -1;
 	}
 
-	event->pages_alloc = 1;
+	event->pages_alloc = 1L << order;
 	event->pfn = pfn;
 
 	return 0;
