@@ -63,6 +63,7 @@ int for_each_online_cpu(void (*fn)(int cpu_no, void *blob), void *blob)
 				size_t size = 0;
 				if (getline(&line, &size, file) <= 0) {
 					log_error("Failed to check online status of CPU %d: %s\n", cpu_no, strerror(errno));
+					free(line);
 					fclose(file);
 					continue;
 				}
@@ -132,8 +133,9 @@ int perf_do_load_event_info(struct PerfEvent *event)
 		log_error("Failed to read perf format\n");
 		goto out;
 	}
-	val = strstr(fmt_buffer, "name: ") + 6;
+	val = strstr(fmt_buffer, "name: ");
 	if (val) {
+		val += 6;
 		if (strncmp(val, event->name, strlen(event->name))) {
 			log_error("Expecting event name %s but got %s\n", event->name, val);
 			goto out;
@@ -178,10 +180,24 @@ int perf_do_load_event_info(struct PerfEvent *event)
 
 		/* x <= 32 : x is space or tab or any non-alpha non-number ascii */
 		char *type = strtok(val, ";");
-		char *name = type + strlen(type) - 1; while(*(--name) > 32){};(name++)[0] = 0;
-		char *offset = strtok(NULL, ";"); while(*(++offset) < '0' || *offset > '9'){};
-		char *size = strtok(NULL, ";"); while(*(++size) < '0' || *size > '9'){};
-		char *is_signed = strtok(NULL, ";"); while(*(++is_signed) < '0' || *is_signed > '9'){};
+		char *offset = strtok(NULL, ";");
+		char *size = strtok(NULL, ";");
+		char *is_signed = strtok(NULL, ";");
+		if (!type || !offset || !size || !is_signed)
+			continue;
+
+		char *name = type + strlen(type);
+		while (name > type && (unsigned char)name[-1] > 32)
+			name--;
+		if (name == type)
+			continue;
+		name[-1] = '\0';
+
+		while (*offset && (*offset < '0' || *offset > '9')) offset++;
+		while (*size && (*size < '0' || *size > '9')) size++;
+		while (*is_signed && (*is_signed < '0' || *is_signed > '9')) is_signed++;
+		if (!*offset || !*size || !*is_signed)
+			continue;
 
 		struct PerfEventField *field = NULL;
 
@@ -199,10 +215,11 @@ int perf_do_load_event_info(struct PerfEvent *event)
 				log_error("Expected type %s:%s type %s but got %s\n", event->name, field->name, field->type, type);
 			}
 
-			int _size;
+			int _size = field->size, _signed = 0;
 			sscanf(offset, "%hd", &field->offset);
 			sscanf(size, "%d", &_size);
-			sscanf(is_signed, "%hd", &field->is_signed);
+			sscanf(is_signed, "%d", &_signed);
+			field->is_signed = !!_signed;
 
 			if (_size != field->size) {
 				log_error("Expected type %s:%s size %hd but got %d\n", event->name, field->name, field->size, _size);
@@ -211,7 +228,7 @@ int perf_do_load_event_info(struct PerfEvent *event)
 
 			field->checked = 1;
 
-			log_debug("format: %s: offset: %hd, size: %hd, is_signed: %hd\n",
+			log_debug("format: %s: offset: %hd, size: %hd, is_signed: %d\n",
 					field->name, field->offset, field->size, field->is_signed);
 		}
 	}
