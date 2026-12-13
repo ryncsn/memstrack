@@ -89,19 +89,19 @@ DefineEvent(
 
 DefineEvent(
 	syscalls, sys_exit_init_module, NULL, 1,
-	0,
+	PERF_SAMPLE_TID,
 	IncludeCommonEventFields());
 	// EventField(int, __syscall_nr);
 
 DefineEvent(
 	raw_syscalls, sys_exit, SYS_CALL_INIT_MODULE_FILTER, 1,
-	0,
+	PERF_SAMPLE_TID,
 	IncludeCommonEventFields());
 	// EventField(int, __syscall_nr);
 
 DefineEvent(
 	sched, sched_process_exec, NULL, 1,
-	0,
+	PERF_SAMPLE_TID,
 	IncludeCommonEventFields());
 	// EventField(int, __syscall_nr);
 
@@ -218,6 +218,7 @@ static int perf_handle_module_load(const unsigned char* header) {
 	int pid = read_data_from_perf_raw(module_load, common_pid, int, raw);
 
 	task = get_or_new_task(pid);
+	free(task->module_loading);
 	task->module_loading = strdup(name);
 
 	// TODO: On event lost, remove all module_loading
@@ -227,17 +228,12 @@ static int perf_handle_module_load(const unsigned char* header) {
 }
 
 static int perf_handle_sys_exit_init_module(const unsigned char* header) {
-	struct Task *task;
-	struct perf_sample_raw *raw;
-
-	raw = (struct perf_sample_raw*)(header + sizeof(struct perf_event_header));
-
-	int pid = read_data_from_perf_raw(module_load, common_pid, int, raw);
+	const struct perf_sample_tid *tid = (const void *)(header + sizeof(struct perf_event_header));
+	struct Task *task = try_get_task(tid->tid);
 
 	log_debug("Module loading exit\n");
-	task = get_or_new_task(pid);
-	if (!task->module_loading) {
-		log_debug("Ignoring sys_exit_init_module of task %ld\n", task->pid);
+	if (!task || !task->module_loading) {
+		log_debug("Ignoring sys_exit_init_module of task %u\n", tid->tid);
 	} else {
 		free(task->module_loading);
 		task->module_loading = NULL;
@@ -247,14 +243,9 @@ static int perf_handle_sys_exit_init_module(const unsigned char* header) {
 }
 
 static int perf_handle_process_exec(const unsigned char* header) {
-	struct Task *task;
-	struct perf_sample_raw *raw;
+	const struct perf_sample_tid *tid = (const void *)(header + sizeof(struct perf_event_header));
+	struct Task *task = try_get_task(tid->tid);
 
-	raw = (struct perf_sample_raw*)(header + sizeof(struct perf_event_header));
-
-	int pid = read_data_from_perf_raw(module_load, common_pid, int, raw);
-
-	task = try_get_task(pid);
 	if (task) {
 		refresh_task_name(task);
 	}

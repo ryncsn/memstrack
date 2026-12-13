@@ -131,6 +131,11 @@ struct perf_lost_events {
 	struct perf_sample_id sample_id;
 };
 
+struct perf_sample_tid {
+	uint32_t pid;			/* if PERF_SAMPLE_TID */
+	uint32_t tid;			/* if PERF_SAMPLE_TID */
+};
+
 struct perf_sample_callchain {
 	uint64_t nr;			/* if PERF_SAMPLE_CALLCHAIN */
 	uint64_t ips;			/* if PERF_SAMPLE_CALLCHAIN */
