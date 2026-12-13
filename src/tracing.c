@@ -1155,6 +1155,8 @@ static int comp_module_mem(const void *x, const void *y) {
 	}
 }
 
+static bool modules_gathered;
+
 // With shallow = 1, only module memory usage during module initializing is counted
 struct Module **collect_modules_sorted(int shallow) {
 	struct Task *task;
@@ -1162,16 +1164,21 @@ struct Module **collect_modules_sorted(int shallow) {
 	struct Module **modules;
 	int i = 0;
 
-	if (!shallow) {
+	if (!shallow && !modules_gathered) {
+		for_each_hnode(&module_map, hnode) {
+			struct Module *mod = container_of(hnode, struct Module, node);
+			depopulate_tracenode(&mod->tracenode);
+		}
 		for_each_hnode(&active_task_map, hnode) {
 			task = container_of(hnode, struct Task, node);
 			if (to_tracenode(task)->children)
 				for_each_tracenode(to_tracenode(task)->children, do_gather_tracenodes_by_module, NULL);
 		}
+		modules_gathered = true;
 	}
 
 	modules = malloc(module_map.size * sizeof(struct Module*));
-	if (!modules) {
+	if (!modules && module_map.size > 0) {
 		log_error("Failed to alloc memory.\n");
 		m_exit(1);
 	}
@@ -1184,7 +1191,8 @@ struct Module **collect_modules_sorted(int shallow) {
 			populate_tracenode(&modules[i]->tracenode);
 		i++;
 	}
-	qsort((void*)modules, module_map.size, sizeof(struct Modules*), comp_module_mem);
+	if (module_map.size > 1)
+		qsort((void*)modules, module_map.size, sizeof(struct Module*), comp_module_mem);
 
 	return modules;
 }
