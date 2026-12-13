@@ -115,15 +115,12 @@ static void report_task_top_json(struct reporter_fmt* fmt) {
 
 	log_info("[\n");
 	for (int i = 0; i < task_num && nr_pages_limit > 0; i++) {
-		print_task_json(tasks[i]);
-		nr_pages_limit -= tasks[i]->tracenode.record->pages_alloc_peak;
-
-		if (i + 1 < task_num && nr_pages_limit)
+		if (i > 0)
 			log_info(",\n");
-		else
-			log_info("\n");
+		print_task_json(tasks[i]);
+		nr_pages_limit -= tasks[i]->tracenode.record->pages_alloc;
 	}
-	log_info("]\n");
+	log_info("\n]\n");
 	free(tasks);
 };
 
@@ -173,14 +170,14 @@ static int parse_report_fmt_tok(char *fmt_tok,
 		} else if (strcmp(report_arg, "sort_by_peak") == 0) {
 			parsed_fmt.sort_by = SORT_BY_PEAK;
 		} else if (strncmp(report_arg, "throttle=", sizeof("throttle")) == 0) {
-			char *end_p;
-			parsed_fmt.throttle = strtol(report_arg + sizeof("throttle"), &end_p, 10);
-			if (*end_p != '\0')
+			char *val = report_arg + sizeof("throttle"), *end_p;
+			parsed_fmt.throttle = strtol(val, &end_p, 10);
+			if (end_p == val || *end_p != '\0')
 				goto err_arg;
 		} else if (strncmp(report_arg, "top=", sizeof("top")) == 0) {
-			char *end_p;
-			parsed_fmt.top = strtol(report_arg + sizeof("top"), &end_p, 10);
-			if (*end_p != '\0')
+			char *val = report_arg + sizeof("top"), *end_p;
+			parsed_fmt.top = strtol(val, &end_p, 10);
+			if (end_p == val || *end_p != '\0')
 				goto err_arg;
 		} else {
 			goto err_arg;
@@ -206,15 +203,17 @@ void do_report(const char *fmt_str) {
 	struct reporter_table_t *parsed_reporter;
 
 	report_fmt = strdup(fmt_str);
+	if (!report_fmt)
+		return;
 	report_tok = strtok_r(report_fmt, ",", &tmp);
 
 	load_kallsyms();
 	while (report_tok) {
-		parse_report_fmt_tok(report_tok, &parsed_reporter, &parsed_fmt);
-
-		log_info("\n======== Report format %s: ========\n", parsed_reporter->name);
-		parsed_reporter->report(&parsed_fmt);
-		log_info("======== Report format %s END ========\n", parsed_reporter->name);
+		if (parse_report_fmt_tok(report_tok, &parsed_reporter, &parsed_fmt) == 0) {
+			log_info("\n======== Report format %s: ========\n", parsed_reporter->name);
+			parsed_reporter->report(&parsed_fmt);
+			log_info("======== Report format %s END ========\n", parsed_reporter->name);
+		}
 
 		report_tok = strtok_r(NULL, ",", &tmp);
 	}
@@ -227,6 +226,8 @@ int check_report_fmt(const char *fmt_str) {
 	char *report_fmt, *report_tok, *tmp;
 
 	report_fmt = strdup(fmt_str);
+	if (!report_fmt)
+		return -1;
 	report_tok = strtok_r(report_fmt, ",", &tmp);
 
 	while (report_tok) {
