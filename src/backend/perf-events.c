@@ -474,72 +474,63 @@ static int perf_handle_lost_event(const unsigned char* header, int cpu, char *ev
 }
 
 int perf_ring_process(struct PerfEventRing *ring) {
-	struct perf_event_mmap_page *meta;
-	struct perf_event_header *header;
-	unsigned char *data;
-	unsigned long off;
+	struct perf_event_mmap_page *meta = ring->meta;
+	uint64_t tail = meta->data_tail;
+	uint64_t head = __atomic_load_n(&meta->data_head, __ATOMIC_ACQUIRE);
 
-	meta = ring->meta;
-	while (meta->data_tail != meta->data_head) {
-		off = (unsigned long)(meta->data_tail & (ring->data_size - 1));
-		data = ring->data + off;
-		header = (void*)data;
+	if (head == tail)
+		return 0;
 
-		if (off + sizeof(struct perf_event_header) >= ring->data_size) {
-			off = ring->data_size - off;
-			memcpy(trampo_page, data, off);
+	while (tail != head) {
+		unsigned long off = (unsigned long)(tail & (ring->data_size - 1));
+		unsigned long avail = ring->data_size - off;
+		unsigned char *data = ring->data + off;
+		struct perf_event_header *header = (void *)data;
+		uint16_t size;
 
-			data = trampo_page + off;
-			off = sizeof(struct perf_event_header) - off;
-			memcpy(data, ring->data, off);
+		if (avail < sizeof(*header)) {
+			memcpy(trampo_page, data, avail);
+			memcpy(trampo_page + avail, ring->data, sizeof(*header) - avail);
+			header = (void *)trampo_page;
+		}
 
-			header = (void*)trampo_page;
-			if (header->size <= page_size) {
-				memcpy(trampo_page + sizeof(struct perf_event_header),
-				       ring->data + off,
-				       header->size - sizeof(struct perf_event_header));
-			} else {
+		size = header->size;
+		if (size < sizeof(*header) || size > head - tail) {
+			log_error("Invalid perf event size %u\n", size);
+			tail = head;
+			break;
+		}
+
+		if (avail < size) {
+			if (size > page_size) {
 				log_error("Event is too large\n");
 				goto next;
 			}
-		} else if (off + header->size > ring->data_size) {
-			if (header->size <= page_size) {
-				off = ring->data_size - off;
-				memcpy(trampo_page, data, off);
-				memcpy(trampo_page + off, ring->data, (header->size - off));
-			} else {
-				log_error("Event is too large\n");
-				goto next;
-			}
-			header = (void*)trampo_page;
+			memcpy(trampo_page, data, avail);
+			memcpy(trampo_page + avail, ring->data, size - avail);
+			header = (void *)trampo_page;
 		}
 
 		switch (header->type) {
 			case PERF_RECORD_SAMPLE:
 				if (ring->sample_handler) {
-					ring->sample_handler((void*)header);
+					ring->sample_handler((void *)header);
 				} else {
-					perf_debug_handler(ring, (void*)header);
+					perf_debug_handler(ring, (void *)header);
 				}
 				break;
 			case PERF_RECORD_LOST:
-				perf_handle_lost_event((void*)header, ring->cpu, ring->event->name);
+				perf_handle_lost_event((void *)header, ring->cpu, ring->event->name);
 				break;
-				// TODO:
-				// case PERF_RECORD_MMAP:
-				// case PERF_RECORD_FORK:
-				// case PERF_RECORD_COMM:
-				// case PERF_RECORD_EXIT:
-				// case PERF_RECORD_THROTTLE:
-				// case PERF_RECORD_UNTHROTTLE:
 			default:
 				log_warn("Unexpected event type %x!\n", header->type);
 				break;
 		}
 
 next:
-		meta->data_tail += header->size;
+		tail += size;
 	}
+	__atomic_store_n(&meta->data_tail, tail, __ATOMIC_RELEASE);
 	return 0;
 }
 
