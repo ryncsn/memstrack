@@ -422,24 +422,25 @@ static void record_page_alloc(struct StackNode *root, unsigned long pfn_start, u
 
 static void do_update_record(struct StackNode *tracenode, struct PageEvent *pevent) {
 	if (pevent->pages_alloc > 0) {
-		if (pevent->pfn + pevent->pages_alloc >= max_pfn) {
-			log_error ("BUG: Alloc pfn %lu out of max_pfn %lu\n", pevent->pfn + pevent->pages_alloc, max_pfn);
+		unsigned long nr = (unsigned long)pevent->pages_alloc;
+		if (pevent->pfn >= max_pfn || nr > max_pfn - pevent->pfn) {
+			log_error("BUG: Alloc pfn %lu (+%lu) out of max_pfn %lu\n",
+					pevent->pfn, nr, max_pfn);
 			return;
 		}
-
 		if (!tracenode) {
 			log_debug("BUG: Page alloc event with NULL tracenode\n");
 			return;
 		}
-
-		record_page_alloc(tracenode, pevent->pfn, pevent->pages_alloc);
+		record_page_alloc(tracenode, pevent->pfn, nr);
 	} else if (pevent->pages_alloc < 0) {
-		if (pevent->pfn + -pevent->pages_alloc >= max_pfn) {
-			log_error ("BUG: Free pfn %lu out of max_pfn %lu\n", pevent->pfn + -pevent->pages_alloc, max_pfn);
+		unsigned long nr = (unsigned long)(-(pevent->pages_alloc + 1)) + 1;
+		if (pevent->pfn >= max_pfn || nr > max_pfn - pevent->pfn) {
+			log_error("BUG: Free pfn %lu (+%lu) out of max_pfn %lu\n",
+					pevent->pfn, nr, max_pfn);
 			return;
 		}
-
-		record_page_free(pevent->pfn, 0 - pevent->pages_alloc);
+		record_page_free(pevent->pfn, nr);
 	} else {
 		log_debug("BUG: Empty Event\n");
 	}
