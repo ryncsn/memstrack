@@ -330,8 +330,15 @@ int perf_events_init(int buf_size)
 	log_debug("Perf buffer size aligned to %ld (%lxMB) per CPU.\n", aligned_buf_size, aligned_buf_size >> 20);
 
 	trampo_page = malloc(page_size);
+	if (!trampo_page)
+		return -ENOMEM;
 
 	return perf_event_enabled_num;
+}
+
+void perf_events_clean(void) {
+	free(trampo_page);
+	trampo_page = NULL;
 }
 
 int perf_ring_setup(struct PerfEventRing *ring) {
@@ -430,10 +437,12 @@ int perf_ring_start_sampling(struct PerfEventRing *ring) {
 
 	ret = ioctl(ring->fd, PERF_EVENT_IOC_ENABLE, 0);
 	if (ret) {
+		int err = errno;
 		log_error("Failed to start perf sampling!\n");
+		return err;
 	}
 
-	return ret;
+	return 0;
 }
 
 static int perf_debug_handler(struct PerfEventRing *ring, const unsigned char* header) {
@@ -539,28 +548,33 @@ next:
 }
 
 int perf_ring_clean(struct PerfEventRing *perf_event) {
-	int ret;
-	ret = ioctl(perf_event->fd, PERF_EVENT_IOC_DISABLE, 0);
-	if (ret) {
-		log_error("Failed to stop perf sampling!\n");
+	int ret = 0;
+
+	if (perf_event->fd >= 0) {
+		ret = ioctl(perf_event->fd, PERF_EVENT_IOC_DISABLE, 0);
+		if (ret)
+			log_error("Failed to stop perf sampling!\n");
 	}
 	if (perf_event->meta)
 		perf_ring_process(perf_event);
 
-	ret = munmap(perf_event->mmap, perf_event->event->buf_size);
-	if (ret) {
-		log_error("Failed to unmap perf ring buffer!\n");
-	} else {
-		perf_event->mmap = NULL;
-		perf_event->data = NULL;
-		perf_event->meta = NULL;
+	if (perf_event->mmap) {
+		ret = munmap(perf_event->mmap, perf_event->event->buf_size);
+		if (ret) {
+			log_error("Failed to unmap perf ring buffer!\n");
+		} else {
+			perf_event->mmap = NULL;
+			perf_event->data = NULL;
+			perf_event->meta = NULL;
+		}
 	}
 
-	ret = close(perf_event->fd);
-	if (ret) {
-		log_error("Failed to close perf fd!\n");
-	} else {
-		perf_event->fd = -1;
+	if (perf_event->fd >= 0) {
+		ret = close(perf_event->fd);
+		if (ret)
+			log_error("Failed to close perf fd!\n");
+		else
+			perf_event->fd = -1;
 	}
 
 	return ret;

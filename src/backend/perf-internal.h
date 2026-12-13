@@ -77,6 +77,7 @@ extern const struct perf_event_table_entry perf_event_table[];
 extern const int perf_event_entry_number;
 
 int perf_events_init(int buf_per_cpu);
+void perf_events_clean(void);
 int perf_ring_setup(struct PerfEventRing *ring);
 int perf_ring_start_sampling(struct PerfEventRing *ring);
 int perf_ring_process(struct PerfEventRing *ring);
