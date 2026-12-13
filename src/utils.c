@@ -181,12 +181,14 @@ void insert_tree_node(
 				root = root->left;
 			} else {
 				root->left = src;
+				return;
 			}
 		} else {
 			if (root->right) {
 				root = root->right;
 			} else {
 				root->right = src;
+				return;
 			}
 		}
 	}
