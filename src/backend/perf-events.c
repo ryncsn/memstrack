@@ -544,6 +544,8 @@ int perf_ring_clean(struct PerfEventRing *perf_event) {
 	if (ret) {
 		log_error("Failed to stop perf sampling!\n");
 	}
+	if (perf_event->meta)
+		perf_ring_process(perf_event);
 
 	ret = munmap(perf_event->mmap, perf_event->event->buf_size);
 	if (ret) {

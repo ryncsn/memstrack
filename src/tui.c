@@ -494,96 +494,129 @@ void tui_init(void) {
 	raw();
 }
 
-void tui_loop(void) {
+void tui_clean(void) {
+	if (trace_win) {
+		delwin(trace_win);
+		trace_win = NULL;
+	}
+	if (stdscr && !isendwin())
+		endwin();
+	if (ui_fds) {
+		if (ui_fds[1].fd >= 0) {
+			close(ui_fds[1].fd);
+			ui_fds[1].fd = -1;
+		}
+		ui_fds = NULL;
+	}
+	free(tui_info.line_buf);
+	tui_info.line_buf = NULL;
+	free(top_tracenodes);
+	top_tracenodes = NULL;
+	top_tracenode_num = 0;
+	if (tracenode_views) {
+		for (int i = 0; i < tracenode_view_num; ++i)
+			free(tracenode_views[i].title);
+		free(tracenode_views);
+		tracenode_views = NULL;
+	}
+	tracenode_view_num = 0;
+}
+
+int tui_loop(void) {
 	int ch;
 	int ret;
 
+	if (ui_fds[0].revents & (POLLHUP | POLLERR | POLLNVAL))
+		return 1;
+
 	if (ui_fds[0].revents & POLLIN) {
 		/* On UI event */
-		ch = getch();
-		switch (ch) {
-			case 'q':
-			case 'Q':
-				endwin();
-				m_exit(0);
-				return;
+		int got = 0;
+		while ((ch = getch()) != ERR) {
+			got = 1;
+			switch (ch) {
+				case 'q':
+				case 'Q':
+					return 1;
 
-			case 'm':
-			case 'M':
-				if (tui_info.paused)
-					break;
-				ui_type++;
-				if (ui_type >= UI_TYPE_MAX)
-					ui_type = 0;
-				update_top_tracenodes();
-				sync_tracenode_views();
-				break;
-
-			case 'r':
-			case 'R':
-				load_kallsyms();
-				break;
-
-			case ' ': {
-				if (tui_info.paused)
-					break;
-				int idx = tui_info.highlight_line + tui_info.line_offset;
-				if (idx >= 0 && idx < tracenode_view_num) {
-					toggle_tracenode_view(tracenode_views + idx);
+				case 'm':
+				case 'M':
+					if (tui_info.paused)
+						break;
+					ui_type++;
+					if (ui_type >= UI_TYPE_MAX)
+						ui_type = 0;
+					update_top_tracenodes();
 					sync_tracenode_views();
+					break;
+
+				case 'r':
+				case 'R':
+					load_kallsyms();
+					break;
+
+				case ' ': {
+					if (tui_info.paused)
+						break;
+					int idx = tui_info.highlight_line + tui_info.line_offset;
+					if (idx >= 0 && idx < tracenode_view_num) {
+						toggle_tracenode_view(tracenode_views + idx);
+						sync_tracenode_views();
+					}
+					break;
 				}
-				break;
-			}
 
-			case 'p':
-			case 'P':
-				tui_info.paused = !tui_info.paused;
-				break;
+				case 'p':
+				case 'P':
+					tui_info.paused = !tui_info.paused;
+					break;
 
-			case KEY_RIGHT:
-				tui_info.col_offset++;
-				break;
+				case KEY_RIGHT:
+					tui_info.col_offset++;
+					break;
 
-			case KEY_LEFT:
-				tui_info.col_offset--;
-				break;
+				case KEY_LEFT:
+					tui_info.col_offset--;
+					break;
 
-			case KEY_UP:
-				tui_info.highlight_line--;
-				if (tui_info.highlight_line < 0) {
-					tui_info.line_offset--;
-				}
-				break;
+				case KEY_UP:
+					tui_info.highlight_line--;
+					if (tui_info.highlight_line < 0) {
+						tui_info.line_offset--;
+					}
+					break;
 
-			case KEY_DOWN:
-				tui_info.highlight_line++;
-				if (tui_info.highlight_line >= tui_info.line_num) {
-					tui_info.line_offset++;
-				}
-				break;
+				case KEY_DOWN:
+					tui_info.highlight_line++;
+					if (tui_info.highlight_line >= tui_info.line_num) {
+						tui_info.line_offset++;
+					}
+					break;
 
-			case KEY_PPAGE:  /* Page Up */
-				tui_info.line_offset -= tui_info.line_num;
-				if (tui_info.line_offset < 0)
-					tui_info.line_offset = 0;
-				tui_info.highlight_line = 0;
-				break;
-
-			case KEY_NPAGE:  /* Page Down */
-				tui_info.line_offset += tui_info.line_num;
-				if (tui_info.line_offset > tracenode_view_num - tui_info.line_num)
-					tui_info.line_offset = tracenode_view_num - tui_info.line_num;
-				if (tui_info.line_offset < 0)
-					tui_info.line_offset = 0;
-				tui_info.highlight_line = tui_info.line_num - 1;
-				if (tui_info.highlight_line >= tracenode_view_num - tui_info.line_offset)
-					tui_info.highlight_line = tracenode_view_num - tui_info.line_offset - 1;
-				if (tui_info.highlight_line < 0)
+				case KEY_PPAGE:  /* Page Up */
+					tui_info.line_offset -= tui_info.line_num;
+					if (tui_info.line_offset < 0)
+						tui_info.line_offset = 0;
 					tui_info.highlight_line = 0;
-				break;
-		}
+					break;
 
-		update_ui();
+				case KEY_NPAGE:  /* Page Down */
+					tui_info.line_offset += tui_info.line_num;
+					if (tui_info.line_offset > tracenode_view_num - tui_info.line_num)
+						tui_info.line_offset = tracenode_view_num - tui_info.line_num;
+					if (tui_info.line_offset < 0)
+						tui_info.line_offset = 0;
+					tui_info.highlight_line = tui_info.line_num - 1;
+					if (tui_info.highlight_line >= tracenode_view_num - tui_info.line_offset)
+						tui_info.highlight_line = tracenode_view_num - tui_info.line_offset - 1;
+					if (tui_info.highlight_line < 0)
+						tui_info.highlight_line = 0;
+					break;
+			}
+			update_ui();
+		}
+		if (!got)
+			return 1;
 	}
 
 	if (ui_fds[1].revents & POLLIN) {
@@ -595,4 +628,6 @@ void tui_loop(void) {
 			update_ui();
 		}
 	}
+
+	return 0;
 }

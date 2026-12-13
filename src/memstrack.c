@@ -49,7 +49,7 @@ FILE* m_output;
 
 int m_slab;
 int m_page = 1;
-int m_loop = 1;
+volatile sig_atomic_t m_loop = 1;
 int m_buf_size = 4 << 20;
 
 struct pollfd *m_pollfds;
@@ -73,6 +73,9 @@ int m_log(int level, const char *__restrict fmt, ...){
 }
 
 static void do_exit() {
+	if (!m_notui)
+		tui_clean();
+
 	switch (m_backend) {
 		case BACKEND_PERF:
 			perf_handling_clean();
@@ -84,17 +87,21 @@ static void do_exit() {
 			break;
 	}
 
+	free(m_pollfds);
+	m_pollfds = NULL;
+
 	if (m_report) {
 		do_report(m_report);
 	}
 
-	if (m_output != stdout) {
+	if (m_output && m_output != stdout) {
 		fclose(m_output);
 	}
 }
 
 void m_exit(int ret) {
 	m_loop = 0;
+	tui_clean();
 	exit(ret);
 }
 
@@ -117,7 +124,7 @@ static void set_high_priority() {
 	ret = setpriority(which, pid, priority);
 
 	if (ret) {
-		log_error("Failed to set high priority with %s.\n", strerror(ret));
+		log_error("Failed to set high priority with %s.\n", strerror(errno));
 	}
 }
 
@@ -126,7 +133,8 @@ static void init(void) {
 	int ret;
 
 	if (m_notui) {
-		log_warn("Tracing memory allocations, Press ^C to interrupt ...\n");
+		if (m_backend != BACKEND_PAGEOWNER)
+			log_warn("Tracing memory allocations, Press ^C to interrupt ...\n");
 		ui_fd_num = 0;
 	} else {
 		ui_fd_num = 2;
@@ -152,14 +160,19 @@ static void init(void) {
 		m_pollfd_num = ui_fd_num;
 		if (page_owner_handling_init())
 			exit(1);
+		if (m_notui)
+			m_loop = 0;
 	} else {
 		log_error("BUG: No backend found\n");
 		exit(1);
 	}
 
-	m_pollfds = malloc(m_pollfd_num * sizeof(struct pollfd));
-	if (!m_pollfds) {
-		log_error("Out of memory when try alloc fds\n");
+	if (m_pollfd_num > 0) {
+		m_pollfds = malloc(m_pollfd_num * sizeof(struct pollfd));
+		if (!m_pollfds) {
+			log_error("Out of memory when try alloc fds\n");
+			exit(1);
+		}
 	}
 
 	if (m_backend == BACKEND_PERF) {
@@ -173,18 +186,14 @@ static void init(void) {
 }
 
 static void loop(void) {
-	switch (poll(m_pollfds, m_pollfd_num, 250)) {
-		// Resizing the terminal causes poll() to return -1
-		// case -1:
-		default:
-			if (m_backend == BACKEND_PERF) {
-				perf_handling_process();
-			} else if (m_backend == BACKEND_FTRACE) {
-				ftrace_handling_process();
-			}
-			if (!m_notui)
-				tui_loop();
+	int ret = poll(m_pollfds, m_pollfd_num, 250);
+	if (m_backend == BACKEND_PERF) {
+		perf_handling_process();
+	} else if (m_backend == BACKEND_FTRACE && ret > 0) {
+		ftrace_handling_process();
 	}
+	if (!m_notui && ret > 0 && tui_loop())
+		m_loop = 0;
 }
 
 static void display_usage() {
@@ -272,8 +281,8 @@ int main(int argc, char **argv) {
 				break;
 			case 's':
 				m_buf_size = atoi(optarg);
-				if (m_buf_size < 0) {
-					log_error("--buf-size expects an integer  0.\n");
+				if (m_buf_size <= 0 || m_buf_size > 1024) {
+					log_error("--buf-size expects an integer between 1 - 1024.\n");
 					exit(1);
 				}
 				perf_buf_size_per_cpu = m_buf_size << 20;
@@ -286,7 +295,7 @@ int main(int argc, char **argv) {
 				}
 				break;
 			case 'p':
-				page_owner_set_filepath(strdup(optarg));
+				page_owner_set_filepath(optarg);
 				break;
 			case 'o':
 				if (m_output_path) {
@@ -320,18 +329,20 @@ int main(int argc, char **argv) {
 	if (m_output_path) {
 		m_output = fopen(m_output_path, "w");
 		if (!m_output) {
-			log_error("Failed to open file '%s' for writing.\n", m_output_path);
-		} else {
-			free(m_output_path);
+			log_error("Failed to open file '%s' for writing: %s\n", m_output_path, strerror(errno));
+			exit(1);
 		}
+		free(m_output_path);
 	}
 
 	if (mem_tracing_init()) {
 		exit(1);
 	}
 
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
+	struct sigaction sa = { .sa_handler = on_signal };
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
 
 	init();
 
