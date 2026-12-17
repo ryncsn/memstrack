@@ -112,19 +112,12 @@ static struct Symbol* kaddr_to_symbol(trace_addr_t addr) {
 }
 
 static char* kaddr_to_module(trace_addr_t addr) {
-	static char *buffer;
-
 	struct Symbol *sym = kaddr_to_symbol(addr);
 
-	if (buffer) {
-		free(buffer);
-		buffer = NULL;
-	}
-
 	if (sym && sym->module_name)
-		buffer = strdup(sym->module_name);
+		return strdup(sym->module_name);
 
-	return buffer;
+	return NULL;
 };
 
 static char* kaddr_to_sym(trace_addr_t addr) {
@@ -154,15 +147,26 @@ static char* kaddr_to_sym(trace_addr_t addr) {
 	return buffer;
 };
 
-char* get_tracenode_module(struct StackNode *node) {
+static char* get_tracenode_module(struct StackNode *node) {
+	const char *module;
+	size_t name_len;
+
 	if (!node->key)
 		return NULL;
 
-	if (key_type == KEY_SYMBOL)
-		// TODO
-		return NULL;
-	else
+	if (key_type == KEY_ADDR)
 		return kaddr_to_module(node->addr);
+
+	/* Kernel stack frames can end in [module] or [module build-id]. */
+	module = strstr(node->symbol, " [");
+	if (!module)
+		return NULL;
+	module += 2;
+	if (!strchr(module, ']'))
+		return NULL;
+
+	name_len = strcspn(module, " ]");
+	return name_len ? strndup(module, name_len) : NULL;
 }
 
 char* get_tracenode_symbol(struct StackNode *node) {
@@ -1107,6 +1111,14 @@ static struct StackNode *merge_into_module(struct StackNode *node, struct Module
 		return &module->tracenode;
 	}
 
+	/* The task and module trees own their symbol keys independently. */
+	if (key_type == KEY_SYMBOL) {
+		struct StackNode *child = get_child_tracenode(pnode, node->symbol);
+		if (child)
+			return child;
+		return get_or_new_child_tracenode(pnode, strdup(node->symbol));
+	}
+
 	return get_or_new_child_tracenode(pnode, node->key);
 }
 
@@ -1118,6 +1130,7 @@ static void do_gather_tracenodes_by_module(struct StackNode *node, void *blob)
 
 	if (module_name) {
 		module = get_or_new_module(module_name);
+		free(module_name);
 	}
 
 	if (node->children) {
